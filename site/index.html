@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Rewindeck: gravador de tela com replay para Windows</title>
+    <meta name="description" content="Gravador de tela para Windows, em Rust e de código aberto. Guarda os últimos minutos, até 30, e salva o que acabou de acontecer.">
+    <meta name="theme-color" content="#000000">
+    <meta property="og:title" content="Rewindeck">
+    <meta property="og:description" content="Gravador de tela para Windows que salva o que acabou de acontecer.">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://edsuuu.github.io/rewindeck/assets/scene.webp">
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="replay.js"></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="icon-play" viewBox="0 0 1024 1024"><path d="M960 512Q960 512 960 512Q960 512 960 512Q960 529 952 544Q943 558 930 566L353 919Q346 923 338 926Q329 928 320 928Q311 928 303 926Q295 924 288 920Q274 912 265 897Q256 882 256 865V159Q256 142 265 128Q274 113 288 104Q295 100 303 98Q311 96 320 96Q329 96 338 98Q346 101 354 106L353 105L930 458Q943 466 952 480Q960 495 960 512Q960 512 960 512Q960 512 960 512Z"/></symbol>
+      <symbol id="icon-pause" viewBox="0 0 1024 1024"><path d="M864 192V832Q864 859 846 878Q827 896 800 896H640Q613 896 594 878Q576 859 576 832V192Q576 165 594 146Q613 128 640 128H800Q827 128 846 146Q864 165 864 192ZM384 128H224Q197 128 178 146Q160 165 160 192V832Q160 859 178 878Q197 896 224 896H384Q411 896 430 878Q448 859 448 832V192Q448 165 430 146Q411 128 384 128Z"/></symbol>
+      <symbol id="icon-save" viewBox="0 0 1024 1024"><path d="M877 288 736 147Q727 138 716 133Q704 128 691 128Q691 128 691 128Q691 128 691 128H192Q165 128 146 146Q128 165 128 192V832Q128 859 146 878Q165 896 192 896H832Q859 896 878 878Q896 859 896 832V333Q896 333 896 333Q896 333 896 333Q896 320 891 308Q886 297 877 288ZM832 832H736V608Q736 581 718 562Q699 544 672 544H352Q325 544 306 562Q288 581 288 608V832H192V192H691L832 333ZM640 288Q640 301 630 310Q621 320 608 320H384Q371 320 362 310Q352 301 352 288Q352 275 362 266Q371 256 384 256H608Q621 256 630 266Q640 275 640 288Z"/></symbol>
+      <symbol id="icon-log" viewBox="0 0 24 24"><path d="M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm3 5v2h8V8zm0 4v2h8v-2zm0 4v2h5v-2z" fill-rule="evenodd"/></symbol>
+      <symbol id="icon-wrench" viewBox="0 0 1024 1024"><path d="M928 384Q928 384 928 384Q928 384 928 384Q928 444 905 496Q883 549 844 588Q805 627 752 650Q700 672 640 672Q609 672 579 666Q549 659 522 647L524 648L316 889Q316 889 316 890Q315 890 314 891Q297 908 274 918Q250 928 224 928Q171 928 134 890Q96 853 96 800Q96 774 106 750Q116 727 133 710Q134 709 134 708Q135 708 135 708L376 500Q365 474 358 445Q352 416 352 384Q352 325 375 272Q397 220 436 180Q475 141 528 119Q580 96 640 96Q659 96 677 98Q695 101 712 105H710Q721 107 728 116Q734 124 734 136Q734 142 732 148Q730 153 726 157L576 320L599 425L704 448L867 298Q871 294 876 292Q882 289 888 289Q900 289 908 296Q917 303 919 313V314Q923 329 926 347Q928 365 928 384Q928 384 928 384Q928 384 928 384Z"/></symbol>
+      <symbol id="icon-mic" viewBox="0 0 1024 1024"><path d="M320 512V256Q320 176 376 120Q432 64 512 64Q592 64 648 120Q704 176 704 256V512Q704 592 648 648Q592 704 512 704Q432 704 376 648Q320 592 320 512ZM832 512Q832 499 822 490Q813 480 800 480Q787 480 778 490Q768 499 768 512Q768 565 748 612Q728 658 693 693Q658 728 612 748Q565 768 512 768Q459 768 412 748Q366 728 331 693Q296 658 276 612Q256 565 256 512Q256 499 246 490Q237 480 224 480Q211 480 202 490Q192 499 192 512Q192 574 214 629Q236 684 275 726Q314 769 366 797Q418 824 479 830H480V960Q480 973 490 982Q499 992 512 992Q525 992 534 982Q544 973 544 960V830Q605 824 657 797Q710 769 749 726Q788 684 810 629Q832 574 832 512Z"/></symbol>
+      <symbol id="icon-gallery" viewBox="0 0 1024 1024"><path d="M864 416H408L840 302Q850 299 857 290Q864 282 864 271Q864 269 864 267Q863 265 863 262V263L830 143Q824 122 808 109Q791 96 769 96Q764 96 760 96Q756 97 752 98L143 259Q131 262 121 270Q111 278 105 288L104 289Q100 295 98 303Q96 311 96 320Q96 324 96 328Q97 333 98 337L128 446Q128 447 128 448Q128 448 128 448V800Q128 827 146 846Q165 864 192 864H832Q859 864 878 846Q896 827 896 800V448Q896 435 886 426Q877 416 864 416ZM769 160 793 248 658 284 546 219ZM310 281 423 346 184 409 160 321Z"/></symbol>
+      <symbol id="icon-keyboard" viewBox="0 0 1024 1024"><path d="M896 192H128Q101 192 82 210Q64 229 64 256V768Q64 795 82 814Q101 832 128 832H896Q923 832 942 814Q960 795 960 768V256Q960 229 942 210Q923 192 896 192ZM256 672H192Q179 672 170 662Q160 653 160 640Q160 627 170 618Q179 608 192 608H256Q269 608 278 618Q288 627 288 640Q288 653 278 662Q269 672 256 672ZM640 672H384Q371 672 362 662Q352 653 352 640Q352 627 362 618Q371 608 384 608H640Q653 608 662 618Q672 627 672 640Q672 653 662 662Q653 672 640 672ZM832 672H768Q755 672 746 662Q736 653 736 640Q736 627 746 618Q755 608 768 608H832Q845 608 854 618Q864 627 864 640Q864 653 854 662Q845 672 832 672ZM832 544H192Q179 544 170 534Q160 525 160 512Q160 499 170 490Q179 480 192 480H832Q845 480 854 490Q864 499 864 512Q864 525 854 534Q845 544 832 544ZM832 416H192Q179 416 170 406Q160 397 160 384Q160 371 170 362Q179 352 192 352H832Q845 352 854 362Q864 371 864 384Q864 397 854 406Q845 416 832 416Z"/></symbol>
+      <symbol id="icon-speed" viewBox="0 0 1024 1024"><path d="M887 363Q885 360 882 358Q878 356 874 356Q871 356 868 358Q865 359 863 361L561 663Q557 666 552 668Q546 671 540 671Q527 671 518 662Q508 652 508 639Q508 633 510 628Q512 622 516 617L887 247Q891 242 894 236Q896 231 896 224Q896 211 886 202Q877 192 864 192Q858 192 852 194Q846 197 842 201L788 255Q732 211 661 186Q590 160 512 160Q419 160 338 195Q256 230 195 291Q134 352 99 434Q64 515 64 608Q64 648 71 686Q78 725 90 760L89 757Q96 776 112 788Q129 800 150 800H874Q874 800 874 800Q874 800 874 800Q895 800 912 788Q928 776 934 758L935 757Q947 724 954 686Q960 648 960 608Q960 540 940 478Q921 415 886 362L887 363ZM230 666Q230 667 230 668Q230 670 230 672Q230 684 223 692Q216 701 205 703Q203 704 202 704Q200 704 198 704Q198 704 198 704Q198 704 198 704Q187 704 178 696Q169 689 167 679V678Q164 663 162 645Q160 627 160 608Q160 535 188 471Q215 407 263 359Q311 311 375 284Q439 256 512 256Q529 256 545 258Q561 259 577 262H574Q586 264 594 272Q601 281 601 293Q601 306 592 316Q582 325 569 325Q567 325 566 325Q564 325 563 324V325Q552 322 539 321Q526 320 512 320Q453 320 400 343Q348 365 308 404Q269 444 247 496Q224 549 224 608Q224 624 226 638Q227 653 230 668V666Z"/></symbol>
+      <symbol id="icon-card" viewBox="0 0 1024 1024"><path d="M928 192H64Q51 192 42 202Q32 211 32 224V832Q32 845 42 854Q51 864 64 864Q77 864 86 854Q96 845 96 832V768H160V832Q160 845 170 854Q179 864 192 864Q205 864 214 854Q224 845 224 832V768H288V832Q288 845 298 854Q307 864 320 864Q333 864 342 854Q352 845 352 832V768H416V832Q416 845 426 854Q435 864 448 864Q461 864 470 854Q480 845 480 832V768H928Q955 768 974 750Q992 731 992 704V256Q992 229 974 210Q955 192 928 192ZM848 480Q848 480 848 480Q848 480 848 480Q848 501 842 521Q836 541 826 557L627 358Q644 348 664 342Q683 336 704 336Q764 336 806 378Q848 420 848 480ZM464 480Q464 480 464 480Q464 480 464 480Q464 501 458 521Q452 541 442 557L243 358Q260 348 280 342Q299 336 320 336Q380 336 422 378Q464 420 464 480ZM320 624Q260 624 218 582Q176 540 176 480Q176 459 182 440Q188 420 198 403L397 602Q380 612 360 618Q341 624 320 624Q320 624 320 624Q320 624 320 624ZM560 480Q560 480 560 480Q560 480 560 480Q560 459 566 439Q572 419 582 403L781 602Q764 612 744 618Q725 624 704 624Q644 624 602 582Q560 540 560 480Z"/></symbol>
+      <symbol id="icon-lock" viewBox="0 0 1024 1024"><path d="M832 320H704V224Q704 144 648 88Q592 32 512 32Q432 32 376 88Q320 144 320 224V320H192Q165 320 146 338Q128 357 128 384V832Q128 859 146 878Q165 896 192 896H832Q859 896 878 878Q896 859 896 832V384Q896 357 878 338Q859 320 832 320ZM384 224Q384 171 422 134Q459 96 512 96Q565 96 602 134Q640 171 640 224V320H384Z"/></symbol>
+      <symbol id="icon-terminal" viewBox="0 0 1024 1024"><path d="M864 160H160Q133 160 114 178Q96 197 96 224V800Q96 827 114 846Q133 864 160 864H864Q891 864 910 846Q928 827 928 800V224Q928 197 910 178Q891 160 864 160ZM500 537 340 665Q336 668 331 670Q326 672 320 672Q307 672 298 662Q288 653 288 640Q288 632 291 626Q294 619 300 615L429 512L300 409Q294 405 291 398Q288 392 288 384Q288 371 298 362Q307 352 320 352Q326 352 331 354Q336 356 340 359L500 487Q506 491 509 498Q512 504 512 512Q512 520 509 526Q506 533 500 537ZM704 672H544Q531 672 522 662Q512 653 512 640Q512 627 522 618Q531 608 544 608H704Q717 608 726 618Q736 627 736 640Q736 653 726 662Q717 672 704 672Z"/></symbol>
+      <symbol id="icon-replay" viewBox="0 0 120 120"><path fill="none" stroke="currentColor" stroke-width="9" d="M60 21A39 39 0 0 1 76.6 95.3M60 99A39 39 0 0 1 43.4 24.7"/><path d="M61.2 102.5L83.5 107.5L71.5 82.2ZM58.8 17.5L36.5 12.5L48.5 37.8Z"/><circle cx="60" cy="60" r="14"/></symbol>
+      <symbol id="icon-record" viewBox="0 0 120 120"><path fill="none" stroke="currentColor" stroke-width="9" d="M60 99A39 39 0 1 1 98.5 53.9"/><path d="M101.2 70.7L112.2 50.7L84.5 55.1Z"/><circle cx="60" cy="99" r="10"/><circle cx="60" cy="60" r="14"/></symbol>
+    </svg>
+    <a class="skip" href="#features">Pular para o conteúdo</a>
+    <canvas class="scene" aria-hidden="true"></canvas>
+
+    <header class="bar">
+      <a class="bar-home" href="#top" aria-label="Rewindeck, início"><img src="assets/icon.svg" width="64" height="64" alt=""></a>
+      <p class="bar-name">Rewindeck</p>
+      <a class="bar-link" href="https://github.com/edsuuu/rewindeck">GitHub</a>
+    </header>
+
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="pitch">
+          <h1 id="hero-title">Salve o que acabou de acontecer na tela</h1>
+          <p>O Rewindeck é um gravador de tela para Windows. Ele guarda os últimos minutos, até&nbsp;30, e você decide depois se quer o vídeo.</p>
+          <p class="pitch-links"><a class="button" href="#build">Compilar da fonte</a><span>Ainda não há versão pronta para baixar.</span></p>
+        </div>
+
+        <div class="player" role="group" aria-label="Demonstração do Replay">
+          <div class="player-inside">
+            <div class="player-row">
+              <button class="player-toggle" id="replay-toggle" type="button" aria-label="Pausar a cena"><svg class="icon" aria-hidden="true"><use href="#icon-pause"/></svg></button>
+              <p class="player-time"><strong id="replay-length">5:00 guardados</strong><span id="replay-size">1,9 GB a 50 Mbps</span></p>
+              <button class="button player-save" id="replay-save" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-save"/></svg>Salvar<span class="player-key" aria-hidden="true">Alt+F10</span></button>
+            </div>
+            <div class="timeline">
+              <canvas class="strip" aria-hidden="true"></canvas>
+              <div class="timeline-kept" aria-hidden="true"></div>
+              <input id="replay-range" type="range" min="-1800" max="-15" step="15" value="-300" aria-label="Quanto tempo voltar">
+            </div>
+            <div class="timeline-marks" aria-hidden="true"><span style="--mark: 0.0000">30 min</span><span style="--mark: 0.1681">25</span><span style="--mark: 0.3361">20</span><span style="--mark: 0.5042">15</span><span style="--mark: 0.6723">10</span><span style="--mark: 0.8403">5</span><span style="--mark: 1.0000">15 s</span></div>
+            <p class="player-note">Há 24 minutos passou uma estrela cadente. Puxe a linha até lá. Aqui a cena é um desenho e nada é gravado. No programa, a duração fica nos ajustes.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="deck">
+        <section class="screen" id="features" aria-labelledby="features-title">
+          <div class="tile">
+            <h2 id="features-title">O que ele faz</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-replay"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">Fica num ícone perto do relógio do Windows. Alt+Z abre os controles por cima da tela, sem fechar o que está aberto.</p>
+            <dl class="features">
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-replay"/></svg>Replay</dt>
+                <dd>Guarda os últimos minutos em disco o tempo todo, de 15 segundos a 30 minutos. Quando algo acontecer, salve. O que vence é apagado sozinho.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-record"/></svg>Gravação</dt>
+                <dd>Grava a tela inteira em MP4, na resolução do monitor ou menor, a 30, 60 ou 120 quadros por segundo e de 10 a 130 Mbps.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-gallery"/></svg>Galeria e corte</dt>
+                <dd>Toca os vídeos, e a sobreposição corta sem perder qualidade. O editor da janela acerta o quadro exato, tira o som ou deixa o vídeo em pé, no formato 9:16. Se o começo não cair num quadro-chave, ou se o formato mudar, a imagem é recodificada em H.264.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg>Som</dt>
+                <dd>Som do sistema e microfone, juntos ou em trilhas separadas. O microfone tem filtro de ruído, corte de graves e silêncio entre as falas.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-speed"/></svg>Contador de FPS</dt>
+                <dd>Um número pequeno no canto da tela, sem colocar nada dentro do jogo. O Windows só deixa contar os quadros do jogo para administrador ou para quem está no grupo de log de desempenho. Nas outras contas, o número vem da captura e só aparece com o Replay ou a gravação ligados.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-log"/></svg>Registro</dt>
+                <dd>Uma página mostra o que o programa fez e o que falhou. Os arquivos ficam só no seu computador.</dd>
+              </div>
+              <div class="feature">
+                <dt><svg class="icon" aria-hidden="true"><use href="#icon-card"/></svg>Driver da placa</dt>
+                <dd>Em placas NVIDIA, avisa quando sai driver novo. Só baixa e abre o instalador se você pedir.</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
+        <section class="screen screen-wide" id="screens" aria-labelledby="screens-title">
+          <div class="tile">
+            <h2 id="screens-title">Telas</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-gallery"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">O programa tem duas partes: a sobreposição, que abre por cima do jogo, e uma janela comum, que abre pelo ícone.</p>
+            <p>A janela tem galeria, editor de clipes, ajustes e a aba do driver. As imagens abaixo são da sobreposição, com a cena de demonstração no lugar do jogo. A interface está em português e inglês. O instalador e alguns erros, como os da busca de driver, estão só em português.</p>
+          </div>
+          <figure class="shot">
+            <picture>
+              <source media="(max-width: 700px)" srcset="assets/menu-small.webp" width="1080" height="860">
+              <img src="assets/menu.webp" width="1600" height="900" loading="lazy" alt="Menu da sobreposição com o Replay ligado, 4 minutos e 7 segundos guardados, e as opções Desligar, Salvar e Configurações.">
+            </picture>
+            <figcaption><strong>O menu.</strong> Alt+Z abre e fecha. Com o Replay ligado, ele mostra quanto tempo já dá para salvar.</figcaption>
+          </figure>
+          <figure class="shot">
+            <picture>
+              <source media="(max-width: 700px)" srcset="assets/gallery-small.webp" width="1360" height="1400">
+              <img src="assets/gallery.webp" width="2560" height="1640" loading="lazy" alt="Tocador da galeria com um corte marcado de 0:20 a 1:05 e o botão Salvar corte.">
+            </picture>
+            <figcaption><strong>A galeria com o corte.</strong> Marque o começo e o fim. O corte vira um arquivo novo e pode começar até 1 segundo antes do ponto marcado.</figcaption>
+          </figure>
+          <figure class="shot shot-notices">
+            <picture>
+              <source media="(max-width: 700px)" srcset="assets/notices-small.webp" width="680" height="560">
+              <img src="assets/notices.webp" width="1200" height="600" loading="lazy" alt="Avisos do programa, entre eles A captura voltou, em verde, e Replay reiniciado: a resolução mudou, em amarelo.">
+            </picture>
+            <figcaption><strong>Os avisos.</strong> Aparecem um de cada vez, no canto direito, e somem em 5 segundos. O verde diz o que deu certo. O amarelo diz o que falhou e por quê.</figcaption>
+          </figure>
+        </section>
+
+        <section class="screen" id="black" aria-labelledby="black-title">
+          <div class="tile">
+            <h2 id="black-title">O que fica preto</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-wrench"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">Um pedaço do vídeo pode sair preto por dois motivos. Um o Rewindeck resolve. O outro ele só avisa.</p>
+            <article class="cause">
+              <div>
+                <h3>Só um método de captura falhou</h3>
+                <p>O Windows tem dois jeitos de capturar a tela. O Rewindeck compara os dois e troca sozinho quando só o que está em uso fica preto. Em placas NVIDIA a captura começa por um terceiro jeito, dentro do driver da placa, e os dois do Windows ficam de reserva.</p>
+              </div>
+              <img src="assets/black-hole.webp" width="640" height="305" loading="lazy" alt="Diagnóstico: o Windows Graphics Capture tem um retângulo preto no meio, e o Desktop Duplication mostra a cena inteira.">
+            </article>
+            <article class="cause">
+              <div>
+                <h3>O conteúdo é protegido</h3>
+                <p>Filmes e séries de streaming com DRM saem pretos. Janelas que pedem para não ser gravadas também. É regra do Windows e do serviço, e nenhum método muda isso.</p>
+                <p>O Rewindeck avisa na tela, com o nome da janela quando o Windows informa. O resto continua gravando.</p>
+              </div>
+              <img src="assets/black-protected.webp" width="640" height="305" loading="lazy" alt="Diagnóstico: os dois métodos mostram o mesmo retângulo preto, e o aviso diz que o Windows escondeu conteúdo protegido.">
+            </article>
+          </div>
+        </section>
+
+        <section class="screen" id="shortcuts" aria-labelledby="shortcuts-title">
+          <div class="tile">
+            <h2 id="shortcuts-title">Atalhos</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-keyboard"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">Funcionam com o jogo na frente. Estes são os padrões, e todos podem ser trocados nos ajustes.</p>
+            <dl class="shortcuts">
+              <div class="shortcut"><dt>Abrir ou fechar a sobreposição</dt><dd><span class="keys"><kbd>Alt</kbd><span class="plus">+</span><kbd>Z</kbd></span></dd></div>
+              <div class="shortcut"><dt>Salvar o Replay</dt><dd><span class="keys"><kbd>Alt</kbd><span class="plus">+</span><kbd>F10</kbd></span></dd></div>
+              <div class="shortcut"><dt>Ligar ou desligar o Replay</dt><dd><span class="keys"><kbd>Alt</kbd><span class="plus">+</span><kbd>Shift</kbd><span class="plus">+</span><kbd>F10</kbd></span></dd></div>
+              <div class="shortcut"><dt>Começar ou parar a gravação</dt><dd><span class="keys"><kbd>Alt</kbd><span class="plus">+</span><kbd>F9</kbd></span></dd></div>
+              <div class="shortcut"><dt>Mostrar ou esconder o FPS</dt><dd><span class="keys"><kbd>Alt</kbd><span class="plus">+</span><kbd>F12</kbd></span></dd></div>
+              <div class="shortcut"><dt>Ligar ou desligar o microfone</dt><dd><span class="no-key">Sem tecla</span></dd></div>
+            </dl>
+          </div>
+        </section>
+
+        <section class="screen" id="build" aria-labelledby="build-title">
+          <div class="tile">
+            <h2 id="build-title">Compilar</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-terminal"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">Ainda não há instalador publicado. Por enquanto, o caminho é compilar no Windows.</p>
+            <h3>Para usar</h3>
+            <ul class="plain">
+              <li>Windows 11, ou Windows 10 versão 2004 ou mais nova, de 64 bits. No Windows N, instale o Media Feature Pack.</li>
+              <li>Placa NVIDIA é opcional. Com ela, o vídeo é codificado pelo NVENC. Sem ela, pelo Media Foundation do Windows.</li>
+              <li>Espaço em disco para o Replay. A 50 Mbps, 5 minutos pedem cerca de 1,9 GB, e 30 minutos, 11,3 GB.</li>
+            </ul>
+            <h3>Para compilar</h3>
+            <p>Instale o <a href="https://rustup.rs">Rust</a> 1.97 ou mais novo, com as ferramentas de C++ do Visual Studio. No PowerShell:</p>
+            <pre tabindex="0" aria-label="Comandos para compilar"><code>git clone https://github.com/edsuuu/rewindeck
+cd rewindeck
+cargo build --release --locked -p rewindeck
+.\target\release\rewindeck.exe</code></pre>
+            <p>Para gerar um instalador só seu, sem pedir administrador:</p>
+            <pre tabindex="0" aria-label="Comandos para gerar o instalador"><code>winget install NSIS.NSIS
+.\installer\build.ps1</code></pre>
+            <p>Esse instalador faz o Rewindeck abrir junto com o Windows. Dá para desligar isso no Gerenciador de Tarefas.</p>
+            <h3>O que ainda falta</h3>
+            <ul class="plain">
+              <li>Só o monitor principal é gravado.</li>
+              <li>Os testes em computador de verdade foram feitos num PC só: Windows 11, i7&#8209;13700K, RTX 5070 Ti e um monitor de 1920 × 1080.</li>
+              <li>Ali ainda não foram testados HDR, mudar a resolução do monitor durante a gravação e a sobreposição em jogo de tela cheia exclusiva.</li>
+              <li>A troca entre os dois métodos do Windows foi testada com falha simulada. Naquele PC, nenhum dos dois falhou sozinho.</li>
+              <li>Em placas NVIDIA, os avisos e o sinal do Rewindeck aparecem no vídeo.</li>
+              <li>Num vídeo gravado em placa NVIDIA e aberto em tela cheia, o relógio do Windows apareceu apagado. A causa ainda não foi encontrada.</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="screen" id="privacy" aria-labelledby="privacy-title">
+          <div class="tile">
+            <h2 id="privacy-title">Privacidade</h2>
+            <svg class="tile-icon" aria-hidden="true"><use href="#icon-lock"/></svg>
+          </div>
+          <div class="panel">
+            <p class="lead">Vídeos, ajustes e registro ficam no seu computador. Não há conta nem telemetria, e nenhum vídeo é enviado.</p>
+            <h3>A única coisa que usa a internet</h3>
+            <p>Em PC com placa NVIDIA, o programa procura driver novo. Sem placa NVIDIA, não faz nenhum pedido.</p>
+            <dl class="facts">
+              <div><dt>Quando</dt><dd>2 minutos depois de abrir e a cada 6 horas. Se falhar, tenta de novo em 30 minutos.</dd></div>
+              <div><dt>Para onde</dt><dd>Só servidores da própria NVIDIA, por HTTPS: <code>www.nvidia.com</code> e <code>gfwsl.geforce.com</code>.</dd></div>
+              <div><dt>O que vai</dt><dd>O código do modelo da placa, se o Windows é 10 ou 11 e o idioma da resposta. Como em qualquer site, o servidor vê o seu endereço IP.</dd></div>
+              <div><dt>O que não vai</dt><dd>Vídeo, imagem, nome de arquivo, lista de programas ou a versão do seu driver.</dd></div>
+              <div><dt>Download</dt><dd>Só quando você clica. A assinatura digital é conferida antes de abrir o instalador.</dd></div>
+            </dl>
+            <p>Hoje não há um ajuste para desligar essa busca.</p>
+            <h3>O que aparece no vídeo</h3>
+            <p>O Rewindeck grava tudo que está no monitor, inclusive mensagens e senhas à mostra. Um sinal no canto da tela avisa enquanto o Replay ou a gravação estão ligados.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inside">
+        <p><a href="https://github.com/edsuuu/rewindeck">Código no GitHub</a><a href="https://github.com/edsuuu/rewindeck/blob/main/LICENSE">Licença Apache 2.0</a><a href="https://github.com/edsuuu/rewindeck/blob/main/NOTICE">Material de terceiros</a><a href="https://github.com/edsuuu/rewindeck/issues">Relatar um problema</a></p>
+        <p class="footer-note">Projeto independente, sem ligação com a NVIDIA. NVIDIA e GeForce são marcas da NVIDIA Corporation. Windows é marca da Microsoft. Letras IBM Plex Sans e ícones Phosphor.</p>
+      </div>
+    </footer>
+
+    <div class="notice" role="status" data-state="idle">
+      <div class="notice-strip"></div>
+      <div class="notice-body"><svg class="notice-icon" aria-hidden="true"><use href="#icon-replay"/></svg><p class="notice-text"></p></div>
+    </div>
+  </body>
+</html>

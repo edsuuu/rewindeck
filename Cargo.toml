@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+rewindeck-core = { path = "crates/core" }
+rewindeck-engine = { path = "crates/engine" }
+rewindeck-win = { path = "crates/win" }
+rewindeck-ui = { path = "crates/ui" }
+rewindeck-driver = { path = "crates/driver" }
+
+clap = { version = "=4.6.10", features = ["derive"] }
+directories = "=6.0.0"
+eframe = { version = "=0.38.1", default-features = false, features = ["accesskit", "glow", "system_fonts", "wgpu"] }
+egui = "=0.38.1"
+fs4 = "=1.1.1"
+global-hotkey = "=0.11.0"
+mp4-atom = "=0.18.0"
+nnnoiseless = { version = "=0.5.2", default-features = false }
+png = "=0.18.1"
+rfd = "=0.18.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.24"
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "tracing-log"] }
+trash = "=5.4.2"
+tray-icon = "=0.29.0"
+wasapi = "=0.28.0"
+windows = "=0.101.0"
+windows-core = "=0.101.0"
+winresource = "=0.1.34"
+winit = { version = "=0.30.13", default-features = false }
+
+# só em teste
+egui_kittest = { version = "=0.38.1", features = ["snapshot", "wgpu"] }
+sha2 = "=0.11.3"
+tempfile = "=3.27.0"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+# As pastas `target` das worktrees precisam caber no disco.
+[profile.dev.package."*"]
+debug = false
+
+# Sem isto, conferir SHA-256 e desenhar quadro I_PCM domina o tempo da suíte.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# O mesmo para comprimir os PNG das telas.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+# E para a rede neural do microfone andar mais rápido que a voz.
+[profile.dev.package.nnnoiseless]
+opt-level = 3

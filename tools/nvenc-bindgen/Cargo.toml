@@ -1,0 +1,12 @@
+[package]
+name = "nvenc-bindgen"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Fora do produto: só roda quando a versão do NVENC mudar.
+[workspace]
+
+[dependencies]
+bindgen = { version = "=0.73.2", default-features = false, features = ["runtime"] }

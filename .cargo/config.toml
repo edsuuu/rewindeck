@@ -1,0 +1,9 @@
+# Media Foundation com carga adiada: sem a mfplat.dll (Windows N, Windows Server) o programa ainda abre.
+# Fica aqui, e não em `build.rs`, para valer também nos executáveis de teste.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "link-arg=/DELAYLOAD:mfplat.dll",
+    "-C", "link-arg=delayimp.lib",
+    # Quem não usa a DLL (scripts de compilação, macros) receberia um aviso à toa.
+    "-C", "link-arg=/IGNORE:4199",
+]

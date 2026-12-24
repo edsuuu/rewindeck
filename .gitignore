@@ -1,0 +1,10 @@
+target/
+/.worktrees/
+*.mp4
+*.mkv
+*.exe
+*.dll
+.DS_Store
+node_modules/
+/site-tests/test-results/
+/site-tests/playwright-report/

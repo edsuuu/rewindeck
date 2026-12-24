@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+
+# Um push novo cancela o anterior: minuto de Windows custa mais num repositório privado.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+      # A imagem não traz ffmpeg. Os vídeos sobem no artefato e scripts/ci.sh confere fora daqui.
+      REWINDECK_NO_FFPROBE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: rustc --version --verbose
+      - run: cargo build --release --workspace --locked
+      - run: cargo test --release --workspace --locked
+      - name: Gravar com cada codificador
+        shell: pwsh
+        run: ./scripts/ci-windows.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rewindeck-windows
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            target/release/rewindeck.exe
+            target/release/rewindeck-cli.exe
+            proof/*.mp4
+            proof/diagnose/*
+            proof/report.md

@@ -1,0 +1,12 @@
+[package]
+name = "nvfbc-probe"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Fora do produto: só serve para descobrir, nesta máquina, se o driver deixa um
+# processo qualquer usar o NvFBC. Não depende de nada além do próprio Windows.
+[workspace]
+
+[dependencies]

@@ -1,0 +1,25 @@
+Rewindeck
+Copyright 2026 edsuuu
+
+Licenciado sob a Apache License 2.0. O texto está em LICENSE.
+
+Este repositório inclui material de terceiros, cada um com a própria licença:
+
+- IBM Plex Sans, Copyright 2017 IBM Corp., com o nome reservado "Plex".
+  SIL Open Font License 1.1.
+  Arquivos: assets/fonts/ e site/fonts/ (nesta, convertida para WOFF2).
+  Licença: assets/fonts/OFL-ibm-plex-sans.txt
+
+- Phosphor Icons, Copyright (c) Phosphor Icons. Licença MIT.
+  Arquivos: assets/icons/Phosphor-Fill.ttf e os ícones dentro de site/index.html.
+  Licença: assets/icons/LICENSE-phosphor.txt
+
+- Cabeçalho da API NVENC, Copyright (c) 2010-2023 NVIDIA Corporation. Licença MIT.
+  Arquivo: crates/win/src/encode/nvenc_sys.rs, gerado a partir do cabeçalho.
+  Licença: crates/win/src/encode/NVENC-LICENSE.txt
+
+As bibliotecas Rust não ficam no repositório. O Cargo as baixa ao compilar, e
+Cargo.lock lista cada uma com a versão.
+
+NVIDIA e GeForce são marcas da NVIDIA Corporation. O Rewindeck é um projeto
+independente, sem ligação com ela.
