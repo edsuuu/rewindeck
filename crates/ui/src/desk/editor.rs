@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, TextureId, Vec2, pos2, vec2};
 use rewindeck_core::contract::{SECOND, Tick};
 
 use super::pieces::{self, line};
@@ -22,7 +22,7 @@ const FRAME: u32 = 17;
 const SHORTEST: u32 = 200;
 const OPTIONS: f32 = 280.0;
 const CONTROLS: f32 = 56.0;
-const STRIP: f32 = 44.0;
+const STRIP: f32 = 56.0;
 const HANDLE: f32 = 14.0;
 /// 9:16.
 const TALL: f32 = 9.0 / 16.0;
@@ -109,7 +109,7 @@ impl Editor {
         let controls = Rect::from_min_size(stage.left_bottom(), vec2(width, CONTROLS));
         self.controls(kit, controls, shell.player(), playback, range, length);
         let strip = Rect::from_min_size(controls.left_bottom() + vec2(HANDLE, 12.0), vec2(width - 2.0 * HANDLE, STRIP));
-        self.timeline(kit, strip, shell.player(), playback, range, length);
+        self.timeline(kit, strip, shell.player(), playback, range, length, textures);
         self.options(kit, options, shell, playback, length, wide)
     }
 
@@ -203,9 +203,20 @@ impl Editor {
         }
     }
 
-    fn timeline(&mut self, kit: &mut Kit, strip: Rect, player: &mut dyn Player, playback: Playback, (from, to): (u32, u32), length: u32) {
+    #[allow(clippy::too_many_arguments)]
+    fn timeline(
+        &mut self,
+        kit: &mut Kit,
+        strip: Rect,
+        player: &mut dyn Player,
+        playback: Playback,
+        (from, to): (u32, u32),
+        length: u32,
+        textures: &mut Textures,
+    ) {
         let max = length.max(1);
         kit.fill(strip, theme::FIELD);
+        let filmed = film(kit, strip, &textures.strip(kit.ui.ctx(), player.strip()));
         let mut position = milliseconds(playback.position).min(max);
         let before = position;
         let caption = text::precise(kit.language, playback.position);
@@ -216,7 +227,13 @@ impl Editor {
             player.seek(ticks(position));
         }
         let kept = Rect::from_min_max(pos2(slider.place(strip, from), strip.top()), pos2(slider.place(strip, to), strip.bottom()));
-        kit.fill(kept, theme::ACCENT.gamma_multiply(0.35));
+        if filmed {
+            // O que fica de fora do clipe escurece.
+            kit.fill(Rect::from_min_max(strip.min, kept.left_bottom()), Color32::from_black_alpha(180));
+            kit.fill(Rect::from_min_max(kept.right_top(), strip.max), Color32::from_black_alpha(180));
+        } else {
+            kit.fill(kept, theme::ACCENT.gamma_multiply(0.35));
+        }
         kit.ui.painter().rect_stroke(kept, 0.0, Stroke::new(2.0, theme::ACCENT), StrokeKind::Inside);
 
         let mut range = (from, to);
@@ -359,6 +376,22 @@ impl Editor {
         }
         None
     }
+}
+
+/// Os quadros do vídeo lado a lado, cada um na hora dele. Falso enquanto não há nenhum.
+fn film(kit: &Kit, strip: Rect, frames: &[Option<(TextureId, Vec2)>]) -> bool {
+    let Some(size) = frames.iter().flatten().map(|(_, size)| *size).next() else { return false };
+    // Tantos quantos couberem inteiros. O que sobra de cada um sai dos lados.
+    let count = (strip.width() / (strip.height() * size.x / size.y)).ceil().clamp(1.0, frames.len() as f32) as usize;
+    let width = strip.width() / count as f32;
+    for slot in 0..count {
+        let Some((texture, size)) = frames[(2 * slot + 1) * frames.len() / (2 * count)] else { continue };
+        let place = Rect::from_min_size(strip.min + vec2(width * slot as f32, 0.0), vec2(width, strip.height()));
+        let scale = (place.width() / size.x).max(place.height() / size.y);
+        let part = place.size() / (size * scale);
+        kit.ui.painter().image(texture, place, Rect::from_center_size(pos2(0.5, 0.5), part), Color32::WHITE);
+    }
+    true
 }
 
 fn milliseconds(tick: Tick) -> u32 {

@@ -176,8 +176,8 @@ pub fn describe(notice: &Notice) -> Option<String> {
         Notice::MethodSwitched { monitor, from, to } => {
             format!("{monitor} passou de {} para {}", method_name(*from), method_name(*to))
         }
-        Notice::ProtectedContent { window: Some(title) } => format!("a janela \"{title}\" pede para não ser capturada e sai preta"),
-        Notice::ProtectedContent { window: None } => "o Windows escondeu conteúdo protegido".into(),
+        Notice::ProtectedContent { window: title } => format!("a janela \"{title}\" pede para não ser capturada e sai preta"),
+        Notice::NvFbcOff => "o NvFBC está desligado no driver da NVIDIA, e a captura ficou com o Windows".into(),
         Notice::EncoderFallback { wanted, used } => format!("{wanted} não está disponível, e entrou {used}"),
         _ => return None,
     })

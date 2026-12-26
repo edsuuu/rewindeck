@@ -55,10 +55,16 @@ impl Decoder {
             reader.SetCurrentMediaType(VIDEO, None, &wanted)
         };
         choose().map_err(|error| Error::Player(describe(&format!("este Windows não decodifica {}", codec(&reader)), &error)))?;
-        // SAFETY: os dois ponteiros valem durante a chamada.
-        unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start)) }.map_err(refused("ir para o começo do trecho"))?;
         let size = size(&reader)?;
-        Ok(Self { reader, size })
+        let mut decoder = Self { reader, size };
+        decoder.seek(start)?;
+        Ok(decoder)
+    }
+
+    /// O próximo quadro passa a ser o quadro-chave em ou antes de `at`.
+    pub fn seek(&mut self, at: Tick) -> Result<(), Error> {
+        // SAFETY: os dois ponteiros valem durante a chamada.
+        unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at)) }.map_err(refused("ir para esta hora do vídeo"))
     }
 
     /// O quadro seguinte e a hora dele. `None` no fim do vídeo.

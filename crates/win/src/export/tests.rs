@@ -246,6 +246,39 @@ fn without_a_card_the_excerpt_still_starts_and_ends_where_asked() {
 }
 
 #[test]
+fn the_filmstrip_brings_small_frames_in_order_and_stops_when_told() {
+    if mf::available().is_err() {
+        eprintln!("pulado: sem Media Foundation");
+        return;
+    }
+    crate::start().unwrap();
+    let folder = Folder::new("faixa");
+    let (source, size) = (folder.file("a.mp4"), (320, 192));
+    let encoder = Box::new(mf::MfEncoder::new(Settings { codec: Codec::H264, size, fps: FPS, bitrate_mbps: 8 }).unwrap());
+    Recorder { encoder, size, fps: FPS, skipped: Vec::new(), clicks: Vec::new() }.write(&source, 360);
+    let strip = filmstrip::Filmstrip { video: source, count: 6 };
+    let mut seen = Vec::new();
+    strip
+        .run(&mut |index, frame| {
+            assert_eq!((frame.width, frame.height), (180, 108));
+            let nv12 = frame.nv12().unwrap();
+            seen.push((index, number((0..108).map(|y| nv12[y * 180 + 20]))));
+            true
+        })
+        .unwrap();
+    // Um quadro-chave por segundo, e o meio de cada sexto cai dentro do segundo dele.
+    assert_eq!(seen, [(0, 0), (1, 60), (2, 120), (3, 180), (4, 240), (5, 300)]);
+    let mut told = 0;
+    strip
+        .run(&mut |_, _| {
+            told += 1;
+            told < 2
+        })
+        .unwrap();
+    assert_eq!(told, 2);
+}
+
+#[test]
 fn a_cut_on_a_key_frame_is_copied_and_canceling_leaves_nothing() {
     let folder = Folder::new("copia");
     let (source, size) = (folder.file("a.mp4"), (64, 48));

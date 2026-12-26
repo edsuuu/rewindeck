@@ -184,8 +184,13 @@ impl Screen {
             kit.fill(tag, theme::BAR);
             kit.paint(tag, Align2::CENTER_CENTER, &length, regular(12.0), theme::TEXT);
         }
-        let label = Rect::from_min_size(rect.min + vec2(178.0, 8.0), vec2(94.0, 62.0));
-        kit.elided(label, Align2::LEFT_TOP, &name, regular(14.0), theme::TEXT, 3);
+        let mut label = Rect::from_min_size(rect.min + vec2(178.0, 6.0), vec2(94.0, 62.0));
+        if let Some(game) = &video.game {
+            kit.elided(label, Align2::LEFT_TOP, game, bold(12.0), theme::TEXT, 1);
+            label.min.y += 18.0;
+        }
+        let rows = if video.game.is_some() { 2 } else { 3 };
+        kit.elided(label, Align2::LEFT_TOP, &video.title(), regular(14.0), theme::TEXT, rows);
         let ink = match video.state {
             VideoState::Recording => theme::ACCENT,
             VideoState::Broken => theme::WARN,

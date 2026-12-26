@@ -27,6 +27,8 @@ use rewindeck_win::{
 
 use crate::{
     bridge::{Command, NewPath},
+    clips::Wake,
+    filmstrip::StripReader,
     overlay::Counter,
 };
 
@@ -92,21 +94,31 @@ pub fn cut(clip: &Clip, wanted: &Path, progress: &mut dyn FnMut(f32) -> bool) ->
 }
 
 /// O tocador do Windows com a cara do que a galeria espera.
-#[derive(Default)]
 pub struct GalleryPlayer {
     player: Option<SystemPlayer>,
     frame: Option<Arc<ColorImage>>,
+    video: PathBuf,
+    /// Só nasce se a tela pedir a faixa.
+    strip: Option<StripReader>,
+    wake: Wake,
+}
+
+impl GalleryPlayer {
+    pub fn new(wake: Wake) -> Self {
+        Self { player: None, frame: None, video: PathBuf::new(), strip: None, wake }
+    }
 }
 
 impl Player for GalleryPlayer {
     fn open(&mut self, video: &Path) -> Outcome {
         self.close();
         self.player = Some(SystemPlayer::open(video).map_err(|error| error.to_string())?);
+        self.video = video.into();
         Ok(())
     }
 
     fn close(&mut self) {
-        (self.player, self.frame) = (None, None);
+        (self.player, self.frame, self.strip) = (None, None, None);
     }
 
     fn play(&mut self, playing: bool) {
@@ -141,5 +153,12 @@ impl Player for GalleryPlayer {
             self.frame = Some(Arc::new(ColorImage::from_rgba_unmultiplied(size, &rgba)));
         }
         self.frame.clone()
+    }
+
+    fn strip(&mut self) -> Vec<Option<Arc<ColorImage>>> {
+        if self.player.is_none() {
+            return Vec::new();
+        }
+        self.strip.get_or_insert_with(|| StripReader::start(self.video.clone(), self.wake.clone())).frames()
     }
 }

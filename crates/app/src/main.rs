@@ -9,6 +9,8 @@ mod desk;
 #[cfg(windows)]
 mod driver;
 mod film;
+#[cfg(windows)]
+mod filmstrip;
 mod hotkeys;
 mod icon;
 mod journal;
@@ -17,8 +19,11 @@ mod log;
 mod notice_demo;
 mod overlay;
 mod places;
+mod rescue;
 mod settings;
 mod shell;
+#[cfg(windows)]
+mod startup;
 #[cfg(windows)]
 mod system;
 mod tray;
@@ -29,6 +34,8 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 
 use clap::{Parser, ValueEnum};
@@ -41,13 +48,13 @@ use rewindeck_core::{
     text::Language,
 };
 use rewindeck_ui::{
-    Driver, DriverState, Player,
-    demo::{self as mock, DemoDriver, DemoPlayer},
+    Driver, DriverState, Player, Startup,
+    demo::{self as mock, DemoDriver, DemoPlayer, DemoStartup},
     theme,
 };
 
 use crate::{
-    bridge::{Bridge, Command, NewEngine, Setup},
+    bridge::{Bridge, Command, Game, Monitor, NewEngine, Setup},
     clips::{ClipMaker, Cut},
     desk::DeskWindow,
     film::Film,
@@ -55,11 +62,14 @@ use crate::{
     library::Trash,
     overlay::{App, Counter, News, Parts, SMOKE_FRAMES, TITLE, Wish},
     places::Places,
+    rescue::Rescue,
     settings::Settings,
-    shell::AppShell,
+    shell::{AppShell, TurnOnNvFbc},
 };
 
 const NAME: &str = "Rewindeck";
+/// Quanto o substituto espera o processo que quebrou terminar.
+const REPLACING: Duration = Duration::from_secs(30);
 
 #[derive(Parser)]
 #[command(name = "rewindeck", version, about = "Grava a tela e salva o que já aconteceu")]
@@ -79,6 +89,15 @@ struct Options {
     /// Abre as janelas com a demonstração, desenha 60 quadros e sai
     #[arg(long)]
     smoke: bool,
+    /// Quem abriu foi a tarefa do Windows, que já cuidou de ser administrador
+    #[arg(long, hide = true)]
+    from_task: bool,
+    /// Entra no lugar de um processo que perdeu a placa de vídeo, quando ele soltar a trava
+    #[arg(long, hide = true)]
+    again: bool,
+    #[cfg(windows)]
+    #[command(subcommand)]
+    errand: Option<startup::Errand>,
     /// Quem desenha a interface, no lugar do que está nos ajustes
     #[arg(long, value_enum)]
     renderer: Option<Renderer>,
@@ -103,17 +122,34 @@ impl Options {
 
 fn main() -> ExitCode {
     let options = Options::parse();
+    #[cfg(windows)]
+    if let Some(errand) = options.errand {
+        return match errand.run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("{reason}");
+                if !errand.is_silent() {
+                    complain(reason);
+                }
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
             tracing::error!("{reason}");
             eprintln!("{reason}");
             if !options.is_demo() {
-                rfd::MessageDialog::new().set_title(NAME).set_description(reason).set_level(rfd::MessageLevel::Warning).show();
+                complain(reason);
             }
             ExitCode::FAILURE
         }
     }
+}
+
+fn complain(reason: String) {
+    rfd::MessageDialog::new().set_title(NAME).set_description(reason).set_level(rfd::MessageLevel::Warning).show();
 }
 
 fn run(options: &Options) -> Result<(), String> {
@@ -134,7 +170,25 @@ fn run(options: &Options) -> Result<(), String> {
         eprintln!("sem registro em arquivo: {error}");
     }
     // Presa até o fim. Se o processo morre, o sistema solta.
-    let Some(_only) = only_instance(&places.local)? else {
+    #[allow(unused_mut)]
+    let mut only = only_instance(&places.local)?;
+    let since = Instant::now();
+    while options.again && only.is_none() && since.elapsed() < REPLACING {
+        thread::sleep(Duration::from_millis(100));
+        only = only_instance(&places.local)?;
+    }
+    #[cfg(windows)]
+    if only.is_some() && !options.from_task && !options.again && !options.is_demo() && options.data.is_none() {
+        // Quem abre de verdade é a tarefa, e ela precisa da trava.
+        drop(only.take());
+        match startup::AdminStartup::new() {
+            Ok(startup) if startup.hand_over() => return Ok(()),
+            Ok(_) => {}
+            Err(error) => tracing::warn!("{error}"),
+        }
+        only = only_instance(&places.local)?;
+    }
+    let Some(_only) = only else {
         // Quem abre pelo ícone com o programa já na bandeja quer ver a janela.
         #[cfg(windows)]
         if !options.is_demo() && rewindeck_win::instance::Doorbell::new(DOORBELL).ring() {
@@ -144,6 +198,11 @@ fn run(options: &Options) -> Result<(), String> {
     };
     if let Some(folder) = &options.film {
         film::prepare(folder)?;
+    }
+
+    let rescue = Rescue::default();
+    if !options.is_demo() {
+        rescue.arm();
     }
 
     let (mut config, notice) = Settings::new(&places.settings).load();
@@ -158,7 +217,7 @@ fn run(options: &Options) -> Result<(), String> {
     };
     let other = if wanted == contract::Renderer::Glow { contract::Renderer::Wgpu } else { contract::Renderer::Glow };
     let failure = Arc::new(Mutex::new(None));
-    let open = |renderer| open_window(options, renderer, &places, &config, notice.clone(), &failure);
+    let open = |renderer| open_window(options, renderer, &places, &config, notice.clone(), &failure, &rescue);
     let opened = open(wanted).or_else(|error| {
         if options.renderer.is_some() {
             return Err(error);
@@ -192,6 +251,7 @@ fn open_window(
     config: &Config,
     notice: Option<Notice>,
     failure: &Arc<Mutex<Option<String>>>,
+    rescue: &Rescue,
 ) -> eframe::Result {
     let window = ViewportBuilder::default().with_title(TITLE).with_icon(desk::icon()).with_active(false);
     let viewport = if options.is_staged() {
@@ -216,7 +276,7 @@ fn open_window(
         contract::Renderer::Wgpu => eframe::Renderer::Wgpu,
     };
     let native = NativeOptions { viewport, renderer, ..Default::default() };
-    let (places, config, failure) = (places.clone(), config.clone(), failure.clone());
+    let (places, config, failure, rescue) = (places.clone(), config.clone(), failure.clone(), rescue.clone());
     let (demo, staged, smoke, film) = (options.is_demo(), options.is_staged(), options.smoke, options.film.clone());
     let notice_demo = options.notice_demo;
     eframe::run_native(
@@ -224,6 +284,7 @@ fn open_window(
         native,
         Box::new(move |creation| {
             theme::install(&creation.egui_ctx);
+            rescue.watch(creation);
             #[cfg(windows)]
             if let Some(window) = creation.winit_window() {
                 use winit::platform::windows::WindowExtWindows;
@@ -231,13 +292,15 @@ fn open_window(
                 window.set_undecorated_shadow(false);
             }
             let hole = Arc::new(AtomicBool::new(false));
-            let Pieces { new_engine, player, trash, counter, cut, driver, news } =
+            let Pieces { new_engine, game, monitor, player, trash, counter, cut, driver, news, startup } =
                 Pieces::new(demo, hole.clone(), &places, &creation.egui_ctx);
             let wake = creation.egui_ctx.clone();
             let bridge = Bridge::start(Setup {
                 places: places.clone(),
                 settings: (config.clone(), notice),
                 new_engine,
+                game,
+                monitor,
                 wake: Box::new(move || wake.request_repaint()),
             });
             if smoke {
@@ -262,8 +325,19 @@ fn open_window(
                 let bell = rewindeck_win::instance::Doorbell::new(DOORBELL).listen(move || open(Wish::Open));
                 bell.unwrap_or_else(|error| tracing::error!("abrir pelo ícone: {error}"));
             }
+            let quit = wish.clone();
+            let nvfbc: TurnOnNvFbc = Arc::new(move || {
+                #[cfg(windows)]
+                if !demo {
+                    startup::ask_for_nvfbc()?;
+                    quit(Wish::Quit);
+                    return Ok(());
+                }
+                let _ = &quit;
+                Err("A demonstração não mexe no driver.".into())
+            });
             let tray = (!demo).then(|| tray(config.look.language, wish));
-            let shell = |viewport| AppShell::new(creation, viewport, places.clone(), config.clone(), player(), trash);
+            let shell = |viewport| AppShell::new(creation, viewport, places.clone(), config.clone(), player(), trash, nvfbc.clone());
             let context = creation.egui_ctx.clone();
             let wake = Arc::new(move || context.request_repaint_of(desk::viewport()));
             let desk = DeskWindow::new(desk::Parts {
@@ -271,6 +345,7 @@ fn open_window(
                 maker: ClipMaker::new(cut, places.clone(), wake),
                 driver,
                 journal: LogJournal::new(places.logs.clone()),
+                startup,
                 commands: bridge.sender(),
             });
             Ok(Box::new(App::new(Parts {
@@ -281,6 +356,7 @@ fn open_window(
                 registry: registry.and_then(|registry| registry.inspect_err(|error| tracing::error!("atalhos: {error}")).ok()),
                 _tray: tray.and_then(|tray| tray.inspect_err(|error| tracing::error!("ícone da bandeja: {error}")).ok()),
                 wishes,
+                rescue,
                 counter,
                 staged,
                 demo,
@@ -310,13 +386,16 @@ fn tray(language: Language, wish: impl Fn(Wish) + Send + Sync + Clone + 'static)
 /// O que muda entre o computador de verdade e a demonstração.
 struct Pieces {
     new_engine: NewEngine,
+    game: Game,
+    monitor: Monitor,
     /// A sobreposição e a janela têm um tocador cada uma.
-    player: fn() -> Box<dyn Player>,
+    player: Box<dyn Fn() -> Box<dyn Player>>,
     trash: Trash,
     counter: Option<Counter>,
     cut: Cut,
     driver: Box<dyn Driver>,
     news: News,
+    startup: Box<dyn Startup>,
 }
 
 impl Pieces {
@@ -331,37 +410,52 @@ impl Pieces {
         let available = DriverState::Available { installed: mock::installed(), release: mock::release() };
         Self {
             new_engine: demo::new_engine(demo::SIZE, hole),
-            player: || {
+            game: Arc::new(|| Some("Estrada Infinita".into())),
+            monitor: Box::new(|| None),
+            player: Box::new(|| {
                 let mut player = DemoPlayer::default();
                 player.measure = Some(|video: &Path| -> Option<Tick> { rewindeck_engine::mp4::inspect(video).ok()?.length() });
                 Box::new(player)
-            },
+            }),
             // A lixeira da pessoa não é lugar para vídeo de demonstração.
             trash: |path| fs::remove_file(path).map_err(|error| error.to_string()),
             counter: None,
             cut: |clip, wanted, _| rewindeck_engine::trim::trim(&clip.source, wanted, clip.from, clip.to, &mut || {}),
             driver: Box::new(DemoDriver { state: available, ..Default::default() }),
             news: Box::new(move || news.take()),
+            startup: Box::new(DemoStartup(Some(true))),
         }
     }
 
     #[cfg(windows)]
     fn real(places: &Places, context: &Context) -> Self {
         let context = context.clone();
-        let center = Arc::new(rewindeck_driver::DriverCenter::new(places.local.join("driver"), move || {
+        let wake: clips::Wake = Arc::new(move || {
             context.request_repaint_of(ViewportId::ROOT);
             context.request_repaint_of(desk::viewport());
-        }));
+        });
+        let watch = rewindeck_win::game::GameWatch::start();
+        let changed = wake.clone();
+        let center = Arc::new(rewindeck_driver::DriverCenter::new(places.local.join("driver"), move || changed()));
         center.watch();
         let watched = center.clone();
         Self {
             new_engine: Box::new(system::new_engine),
-            player: || Box::new(system::GalleryPlayer::default()),
+            game: Arc::new(move || watch.name()),
+            monitor: Box::new(rewindeck_win::device::primary),
+            player: Box::new(move || Box::new(system::GalleryPlayer::new(wake.clone()))),
             trash: |path| ::trash::delete(path).map_err(|error| format!("O Windows não mandou o arquivo para a lixeira: {error}")),
             counter: system::counter(),
             cut: system::cut,
             driver: Box::new(driver::Nvidia(center)),
             news: Box::new(move || watched.take_news().map(|release| release.version)),
+            startup: match startup::AdminStartup::new() {
+                Ok(startup) => Box::new(startup),
+                Err(error) => {
+                    tracing::error!("{error}");
+                    Box::new(startup::NoStartup)
+                }
+            },
         }
     }
 }

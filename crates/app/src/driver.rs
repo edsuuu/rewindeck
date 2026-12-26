@@ -66,9 +66,10 @@ impl Driver for Nvidia {
             | State::Installing { release } => release.page,
         };
         // O endereço veio da internet: só o site da NVIDIA abre.
-        let safe = page.starts_with(SITE) && page.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"');
+        let safe = page.starts_with(SITE) && page.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./:".contains(&byte));
         let page = if safe { page.as_str() } else { DRIVERS };
-        let opened = process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(page).spawn();
+        // Pelo Explorador, o navegador abre com os direitos da pessoa, e não como administrador.
+        let opened = process::Command::new("explorer.exe").arg(page).spawn();
         opened.map(drop).map_err(|error| format!("O navegador não abriu: {error}"))
     }
 }

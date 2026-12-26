@@ -2,14 +2,16 @@
 
 use egui::{Align2, Key, Rect, Stroke, StrokeKind, accesskit::Role, pos2, vec2};
 use rewindeck_core::{
-    contract::{Backdrop, Config, Corner, Method, MethodChoice, Reduction, Renderer, Request, Snapshot, VoiceFilter},
+    contract::{
+        Backdrop, CaptureStatus, Config, Corner, Method, MethodChoice, NvFbcState, Reduction, Renderer, Request, Snapshot, VoiceFilter,
+    },
     hotkeys::{self, Action, Combo},
     size::{Quality, Resolution},
     text::Language,
 };
 
 use super::{
-    pieces,
+    pieces::{self, Answer, Question},
     sheet::{Card, Columns, Place, Sheet},
 };
 use crate::{
@@ -18,8 +20,9 @@ use crate::{
     hotkey_entry::{self, HotkeyEntry, describe},
     icons,
     kit::{Kit, Range, State, Weight},
+    nvfbc_entry::NvFbcEntry,
     screen::{LINES, PERCENT, Page, Textures, fps_source, lock_reason, preset, resolution_key, resolution_name, verdict},
-    shell::{Folder, Shell},
+    shell::{DeskShell, Folder, Startup},
     text,
     theme::{self, bold, regular},
 };
@@ -28,6 +31,9 @@ use crate::{
 pub(super) struct Settings {
     draft: Draft,
     hotkeys: HotkeyEntry,
+    nvfbc: NvFbcEntry,
+    /// Por que abrir com o Windows não mudou.
+    startup_refusal: Option<String>,
     textures: Textures,
 }
 
@@ -36,13 +42,20 @@ struct Turn<'a> {
     snapshot: &'a Snapshot,
     config: Config,
     requests: Vec<Request>,
-    shell: &'a mut dyn Shell,
+    shell: &'a mut dyn DeskShell,
 }
 
 impl Settings {
     /// Um atalho esperando tecla deixaria todos os outros desligados.
     pub fn leave(&mut self) {
         self.hotkeys.cancel();
+        self.nvfbc.cancel();
+        self.startup_refusal = None;
+    }
+
+    /// Uma pergunta está por cima da janela.
+    pub fn is_asking(&self) -> bool {
+        self.nvfbc.is_asking()
     }
 
     pub fn is_capturing_hotkey(&self) -> bool {
@@ -53,11 +66,20 @@ impl Settings {
         self.hotkeys.reject(combo);
     }
 
-    pub fn draw<'a>(&mut self, kit: &mut Kit, area: Rect, page: Page, snapshot: &'a Snapshot, shell: &'a mut dyn Shell) -> Vec<Request> {
-        if kit.ui.input(|input| input.key_pressed(Key::Escape))
-            && let Some(action) = self.hotkeys.cancel()
-        {
-            *kit.focus = Some(hotkey_entry::key_of(action).into());
+    pub fn draw<'a>(
+        &mut self,
+        kit: &mut Kit,
+        area: Rect,
+        page: Page,
+        snapshot: &'a Snapshot,
+        shell: &'a mut dyn DeskShell,
+    ) -> Vec<Request> {
+        if kit.ui.input(|input| input.key_pressed(Key::Escape)) {
+            if let Some(action) = self.hotkeys.cancel() {
+                *kit.focus = Some(hotkey_entry::key_of(action).into());
+            } else if self.nvfbc.cancel() {
+                *kit.focus = Some("nvfbc on".into());
+            }
         }
         let config = self.draft.current(snapshot);
         let mut turn = Turn { snapshot, config: config.clone(), requests: Vec::new(), shell };
@@ -66,8 +88,11 @@ impl Settings {
             Page::Hotkeys => self.hotkeys(kit, area, &mut turn),
             Page::Indicators => self.indicators(kit, area, &mut turn),
             Page::Folders => folders(kit, area, &mut turn),
-            Page::Preferences => preferences(kit, area, &mut turn),
-            Page::Diagnostics => self.diagnostics(kit, area, &mut turn),
+            Page::Preferences => self.preferences(kit, area, &mut turn),
+            Page::Diagnostics => {
+                kit.locked(self.nvfbc.is_asking(), |kit| self.diagnostics(kit, area, &mut turn));
+                self.question(kit, turn.shell);
+            }
             _ => recording(kit, area, &mut turn),
         }
         let Turn { config: wanted, mut requests, .. } = turn;
@@ -93,8 +118,8 @@ impl Settings {
         let (problem, message) = self.hotkeys.message(kit);
         let title = kit.t("Atalhos do teclado", "Keyboard shortcuts");
         Sheet::draw(kit, area, title, if problem { "" } else { &message }, Columns::Fit, |kit, sheet| {
-            let taken = self.hotkeys.taken_warning(kit, &turn.config.hotkeys);
-            for warning in [problem.then_some(message.as_str()), taken].into_iter().flatten() {
+            let warning = self.hotkeys.warning(kit, &turn.config.hotkeys);
+            for warning in [problem.then_some(message.as_str()), warning].into_iter().flatten() {
                 sheet.card(kit, Place::Wide, "", |kit, card| pieces::message(kit, card.space(32.0), false, warning));
             }
             let groups = [
@@ -210,11 +235,32 @@ impl Settings {
                 kit.text(label, Align2::LEFT_CENTER, verdict, regular(16.0), theme::TEXT);
                 card.space(10.0);
             });
+            sheet.card(kit, Place::Wide, text::method(Method::NvFbc), |kit, card| {
+                let off = capture.nvfbc == NvFbcState::Off;
+                let row = card.space(40.0);
+                let ink = if capture.method == Some(Method::NvFbc) { theme::ACCENT } else { theme::MUTED };
+                kit.text(row, Align2::LEFT_CENTER, NvFbcEntry::state(kit, capture), regular(16.0), ink);
+                if off {
+                    let rect = Rect::from_min_size(pos2(row.right() - 180.0, row.top()), vec2(180.0, 40.0));
+                    if kit.button(rect, "nvfbc on", kit.t("Ligar o NvFBC", "Turn NvFBC on"), Weight::Main, 16.0).clicked() {
+                        self.nvfbc.ask();
+                        *kit.focus = Some("keep".into());
+                    }
+                }
+                let note = kit.t(
+                    "O método da própria placa, e sempre o primeiro. O Rewindeck só usa os do Windows enquanto o driver recusa este.",
+                    "The card's own method, and always the first. Rewindeck only uses the ones from Windows while the driver refuses this one.",
+                );
+                card.note(kit, note);
+                if let Some(reason) = self.nvfbc.refusal() {
+                    pieces::message(kit, card.space(40.0), false, reason);
+                }
+            });
             sheet.card(kit, Place::Wide, kit.t("Método de captura", "Capture method"), |kit, card| {
                 let options = [MethodChoice::Auto, MethodChoice::Fixed(Method::Wgc), MethodChoice::Fixed(Method::Dda)];
                 let choice = &mut turn.config.capture.choice;
                 let names = [
-                    ("auto", kit.t("Automático", "Automatic"), *choice == options[0]),
+                    ("auto", automatic(kit, capture), *choice == options[0]),
                     ("wgc", text::method(Method::Wgc), *choice == options[1]),
                     ("dda", text::method(Method::Dda), *choice == options[2]),
                 ];
@@ -227,8 +273,8 @@ impl Settings {
                         "Records with NVIDIA NvFBC. If it fails, moves to the two from Windows, switching between them when only one goes black.",
                     ),
                     MethodChoice::Fixed(_) => kit.t(
-                        "A troca automática está desligada. Volte ao automático se a tela sair preta.",
-                        "Automatic switching is off. Go back to automatic if the screen records as black.",
+                        "Fixo num método do Windows. Volte à primeira opção se a tela sair preta.",
+                        "Fixed on a Windows method. Go back to the first option if the screen records as black.",
                     ),
                 };
                 card.note(kit, mode);
@@ -270,6 +316,98 @@ impl Settings {
             });
         });
     }
+
+    /// Ligar o NvFBC reinicia a placa: só com a pessoa avisada.
+    fn question(&mut self, kit: &mut Kit, shell: &mut dyn DeskShell) {
+        if !self.nvfbc.is_asking() {
+            return;
+        }
+        let question = Question {
+            title: kit.t("Ligar o NvFBC agora?", "Turn NvFBC on now?"),
+            keep: kit.t("Cancelar", "Cancel"),
+            confirm: kit.t("Ligar agora", "Turn on now"),
+            color: theme::WARN,
+        };
+        let answer = question.draw(kit, |kit, rect| {
+            kit.text(rect, Align2::LEFT_TOP, NvFbcEntry::warning(kit), regular(16.0), theme::TEXT);
+            false
+        });
+        match answer {
+            Answer::Waiting => return,
+            Answer::Keep => _ = self.nvfbc.cancel(),
+            Answer::Confirm => self.nvfbc.confirm(shell),
+        }
+        *kit.focus = Some("nvfbc on".into());
+        kit.ui.ctx().request_repaint();
+    }
+
+    /// Um cartão embaixo do outro: assim os controles ficam todos na mesma coluna.
+    fn preferences(&mut self, kit: &mut Kit, area: Rect, turn: &mut Turn) {
+        kit.page = "desk preferences";
+        let note = kit.t("Idioma, início com o Windows e aparência.", "Language, starting with Windows and looks.");
+        let look = &mut turn.config.look;
+        Sheet::draw(kit, area, kit.t("Preferências", "Preferences"), note, Columns::Fit, |kit, sheet| {
+            sheet.card(kit, Place::Wide, kit.t("Geral", "General"), |kit, card| {
+                let options = [
+                    ("portuguese", "Português", look.language == Language::Portuguese),
+                    ("english", "English", look.language == Language::English),
+                ];
+                if let Some(slot) = card.options(kit, kit.t("Idioma", "Language"), "", 150.0, &options) {
+                    look.language = [Language::Portuguese, Language::English][slot];
+                }
+                let note = kit.t("Os avisos e as telas aparecem sem deslizar.", "Notices and screens appear without sliding.");
+                card.toggle(kit, "motion", kit.t("Reduzir movimento", "Reduce motion"), note, &mut look.reduce_motion);
+            });
+            sheet.card(kit, Place::Wide, kit.t("Inicialização", "Startup"), |kit, card| self.startup(kit, card, turn.shell.startup()));
+            sheet.card(kit, Place::Wide, kit.t("Sobreposição", "Overlay"), |kit, card| {
+                let options = [
+                    ("transparent", kit.t("Transparente", "Transparent"), look.backdrop == Backdrop::Transparent),
+                    ("frame", kit.t("Último quadro", "Last frame"), look.backdrop == Backdrop::Frame),
+                ];
+                let note =
+                    kit.t("Se o fundo ficar todo preto, use o último quadro.", "If the background is all black, use the last frame.");
+                if let Some(slot) = card.options(kit, kit.t("Fundo", "Background"), note, 150.0, &options) {
+                    look.backdrop = [Backdrop::Transparent, Backdrop::Frame][slot];
+                }
+                let options =
+                    [("glow", "OpenGL", look.renderer == Renderer::Glow), ("wgpu", "DirectX/Vulkan", look.renderer == Renderer::Wgpu)];
+                let note = kit.t("Vale na próxima vez que o Rewindeck abrir.", "Takes effect the next time Rewindeck opens.");
+                if let Some(slot) = card.options(kit, kit.t("Desenho da interface", "Interface rendering"), note, 150.0, &options) {
+                    look.renderer = [Renderer::Glow, Renderer::Wgpu][slot];
+                }
+            });
+        });
+    }
+
+    fn startup(&mut self, kit: &mut Kit, card: &mut Card, startup: &mut dyn Startup) {
+        let state = startup.is_on();
+        let note = if state.is_some() {
+            kit.t(
+                "Abre na bandeja, já como administrador e sem pedir confirmação.",
+                "Opens in the tray, already as administrator and without asking.",
+            )
+        } else {
+            kit.t(
+                "Só na versão instalada. Esta cópia não veio do instalador.",
+                "Only in the installed version. This copy didn't come from the installer.",
+            )
+        };
+        kit.locked(state.is_none(), |kit| {
+            let mut on = state.unwrap_or_default();
+            if card.toggle(kit, "startup", kit.t("Iniciar com o Windows", "Start with Windows"), note, &mut on) {
+                self.startup_refusal = startup.set(on).err();
+            }
+        });
+        if let Some(reason) = &self.startup_refusal {
+            pieces::message(kit, card.space(40.0), false, reason);
+        }
+    }
+}
+
+/// Onde há NvFBC, automático quer dizer ele primeiro.
+fn automatic(kit: &Kit, capture: &CaptureStatus) -> &'static str {
+    let known = capture.nvfbc != NvFbcState::Unavailable || capture.method == Some(Method::NvFbc);
+    if known { text::method(Method::NvFbc) } else { kit.t("Automático", "Automatic") }
 }
 
 /// O que está travado, e o botão que destrava ali mesmo.
@@ -583,39 +721,4 @@ fn corners(kit: &mut Kit, area: Rect, badge: &str, title: &str, corner: &mut Opt
             *corner = Some(option);
         }
     }
-}
-
-fn preferences(kit: &mut Kit, area: Rect, turn: &mut Turn) {
-    kit.page = "desk preferences";
-    let note = kit.t("Idioma e aparência do Rewindeck.", "Rewindeck's language and looks.");
-    let look = &mut turn.config.look;
-    Sheet::draw(kit, area, kit.t("Preferências", "Preferences"), note, Columns::Fit, |kit, sheet| {
-        sheet.card(kit, Place::Next, kit.t("Geral", "General"), |kit, card| {
-            let options = [
-                ("portuguese", "Português", look.language == Language::Portuguese),
-                ("english", "English", look.language == Language::English),
-            ];
-            if let Some(slot) = card.options(kit, kit.t("Idioma", "Language"), "", 150.0, &options) {
-                look.language = [Language::Portuguese, Language::English][slot];
-            }
-            let note = kit.t("Os avisos e as telas aparecem sem deslizar.", "Notices and screens appear without sliding.");
-            card.toggle(kit, "motion", kit.t("Reduzir movimento", "Reduce motion"), note, &mut look.reduce_motion);
-        });
-        sheet.card(kit, Place::Next, kit.t("Sobreposição", "Overlay"), |kit, card| {
-            let options = [
-                ("transparent", kit.t("Transparente", "Transparent"), look.backdrop == Backdrop::Transparent),
-                ("frame", kit.t("Último quadro", "Last frame"), look.backdrop == Backdrop::Frame),
-            ];
-            let note = kit.t("Se o fundo ficar todo preto, use o último quadro.", "If the background is all black, use the last frame.");
-            if let Some(slot) = card.options(kit, kit.t("Fundo", "Background"), note, 150.0, &options) {
-                look.backdrop = [Backdrop::Transparent, Backdrop::Frame][slot];
-            }
-            let options =
-                [("glow", "OpenGL", look.renderer == Renderer::Glow), ("wgpu", "DirectX/Vulkan", look.renderer == Renderer::Wgpu)];
-            let note = kit.t("Vale na próxima vez que o Rewindeck abrir.", "Takes effect the next time Rewindeck opens.");
-            if let Some(slot) = card.options(kit, kit.t("Desenho da interface", "Interface rendering"), note, 150.0, &options) {
-                look.renderer = [Renderer::Glow, Renderer::Wgpu][slot];
-            }
-        });
-    });
 }

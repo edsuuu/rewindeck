@@ -7,7 +7,7 @@ use std::sync::{
 
 use rewindeck_core::{
     black::{Limits, PROBE_SIZE},
-    contract::{Config, Error, Probe, SECOND, Tick, Track},
+    contract::{Config, Error, NvFbcState, Probe, SECOND, Tick, Track},
 };
 use rewindeck_engine::{
     capture::{CaptureMethod, Open, Setup, Switcher},
@@ -84,7 +84,7 @@ fn engine(size: (u32, u32), hole: &Arc<AtomicBool>, config: &Config, new_path: N
         wgc: open(Some(hole.clone())),
         dda: open(None),
         nvfbc: None,
-        nvfbc_blocked: Box::new(|| false),
+        nvfbc_state: Box::new(|| NvFbcState::Unavailable),
         protected_windows: Box::new(Vec::new),
     });
     let sound = |signal| SimAudio::new(clock.clone(), AudioScript::new(signal));

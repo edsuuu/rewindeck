@@ -39,6 +39,8 @@ pub(super) struct Sheet {
     width: f32,
     /// Largura e fim de cada coluna.
     columns: Vec<(f32, f32)>,
+    /// O último cartão de cada coluna, que se estica até o fim da coluna mais comprida.
+    last: Vec<Option<(ShapeIdx, Rect)>>,
 }
 
 impl Sheet {
@@ -58,8 +60,11 @@ impl Sheet {
                 Columns::Fit if width >= TWO_COLUMNS => vec![(width - GAP) / 2.0; 2],
                 Columns::Fit => vec![width],
             };
-            let mut sheet = Self { corner, width, columns: widths.into_iter().map(|width| (width, corner.y)).collect() };
-            body(&mut kit.over(ui), &mut sheet);
+            let last = vec![None; widths.len()];
+            let mut sheet = Self { corner, width, columns: widths.into_iter().map(|width| (width, corner.y)).collect(), last };
+            let mut kit = kit.over(ui);
+            body(&mut kit, &mut sheet);
+            sheet.level(&kit);
             let bottom = sheet.bottom() - GAP + MARGIN;
             ui.expand_to_include_rect(Rect::from_min_max(corner, pos2(corner.x + width, bottom)));
         });
@@ -69,12 +74,30 @@ impl Sheet {
         self.columns.iter().map(|(_, bottom)| *bottom).fold(self.corner.y, f32::max)
     }
 
+    /// Acerta o fim das colunas, para os cartões lado a lado terminarem na mesma linha.
+    fn level(&mut self, kit: &Kit) {
+        let bottom = self.bottom();
+        for (column, last) in self.columns.iter_mut().zip(&mut self.last) {
+            if let Some((background, rect)) = last.take() {
+                column.1 = bottom;
+                kit.ui.painter().set(background, Shape::rect_filled(rect.with_max_y(bottom - GAP), 0.0, theme::PANEL));
+            }
+        }
+    }
+
     pub fn card(&mut self, kit: &mut Kit, place: Place, title: &str, body: impl FnOnce(&mut Kit, &mut Card)) {
+        if matches!(place, Place::Wide) {
+            self.level(kit);
+        }
         let shortest = if self.columns.len() == 2 && self.columns[1].1 < self.columns[0].1 { 1 } else { 0 };
-        let (corner, width) = match place {
-            Place::Wide => (pos2(self.corner.x, self.bottom()), self.width),
-            Place::Next | Place::Column(_) => {
-                let column = if let Place::Column(column) = place { column.min(self.columns.len() - 1) } else { shortest };
+        let column = match place {
+            Place::Wide => None,
+            Place::Next => Some(shortest),
+            Place::Column(column) => Some(column.min(self.columns.len() - 1)),
+        };
+        let (corner, width) = match column {
+            None => (pos2(self.corner.x, self.bottom()), self.width),
+            Some(column) => {
                 let left = self.columns[..column].iter().map(|(width, _)| width + GAP).sum::<f32>();
                 (pos2(self.corner.x + left, self.columns[column].1), self.columns[column].0)
             }
@@ -89,12 +112,11 @@ impl Sheet {
         let rect = Rect::from_min_max(corner, pos2(corner.x + width, card.y + 8.0));
         kit.ui.painter().set(card.background, Shape::rect_filled(rect, 0.0, theme::PANEL));
         let bottom = rect.bottom() + GAP;
-        match place {
-            Place::Wide => self.columns.iter_mut().for_each(|column| column.1 = bottom),
-            _ => {
-                if let Some(column) = self.columns.iter_mut().find(|column| column.1 == corner.y && (column.0 - width).abs() < 0.5) {
-                    column.1 = bottom;
-                }
+        match column {
+            None => self.columns.iter_mut().for_each(|column| column.1 = bottom),
+            Some(column) => {
+                self.columns[column].1 = bottom;
+                self.last[column] = Some((card.background, rect));
             }
         }
     }

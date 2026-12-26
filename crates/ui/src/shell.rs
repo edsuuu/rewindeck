@@ -19,6 +19,8 @@ pub enum VideoState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Video {
     pub path: PathBuf,
+    /// A pasta do jogo. `None`: o arquivo está solto na pasta de vídeos.
+    pub game: Option<String>,
     pub length: Option<Tick>,
     pub bytes: u64,
     pub state: VideoState,
@@ -29,6 +31,13 @@ pub struct Video {
 impl Video {
     pub fn name(&self) -> String {
         self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// O nome sem o do jogo, que já está escrito por perto.
+    pub fn title(&self) -> String {
+        let name = self.name();
+        let rest = self.game.as_ref().and_then(|game| name.strip_prefix(game.as_str())?.strip_prefix(' '));
+        rest.map_or(name.clone(), str::to_owned)
     }
 }
 
@@ -77,6 +86,8 @@ pub trait Shell {
     fn fps(&self) -> Option<Fps>;
     /// Último quadro capturado, para `Backdrop::Frame`.
     fn backdrop(&self) -> Option<TextureId>;
+    /// Liga o NvFBC no driver. A placa de vídeo reinicia, e o programa fecha e abre de novo. A pessoa já foi avisada.
+    fn turn_on_nvfbc(&mut self) -> Outcome;
 }
 
 /// O que só a janela do programa pede.
@@ -86,6 +97,14 @@ pub trait DeskShell: Shell {
     fn exporter(&mut self) -> &mut dyn Exporter;
     fn driver(&mut self) -> &mut dyn Driver;
     fn journal(&mut self) -> &mut dyn Journal;
+    fn startup(&mut self) -> &mut dyn Startup;
+}
+
+/// Abrir com o Windows, já como administrador.
+pub trait Startup {
+    /// `None`: esta cópia não veio do instalador, e não há o que ligar.
+    fn is_on(&self) -> Option<bool>;
+    fn set(&mut self, on: bool) -> Outcome;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -219,6 +238,9 @@ pub struct Playback {
     pub volume: f32,
 }
 
+/// Quantos quadros a faixa de corte tem.
+pub const STRIP_FRAMES: usize = 24;
+
 /// Tocador da galeria, um vídeo por vez. No Windows é o do sistema; nos testes, o de `demo`.
 pub trait Player {
     /// Abre parado no primeiro quadro.
@@ -232,4 +254,7 @@ pub trait Player {
     fn playback(&self) -> Option<Playback>;
     /// O quadro da vez. O mesmo `Arc` enquanto a imagem não muda.
     fn frame(&mut self) -> Option<Arc<ColorImage>>;
+    /// `STRIP_FRAMES` quadros pequenos, espalhados por igual pelo vídeo aberto, com os que já ficaram prontos. O primeiro pedido
+    /// começa o trabalho.
+    fn strip(&mut self) -> Vec<Option<Arc<ColorImage>>>;
 }

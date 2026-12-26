@@ -10,7 +10,7 @@ use egui_kittest::{
 };
 use rewindeck_core::{
     black::Verdict,
-    contract::{Config, Corner, Method, MethodChoice, Reduction, Request, SECOND, Snapshot, VoiceFilter},
+    contract::{Config, Corner, Method, MethodChoice, NvFbcState, Reduction, Request, SECOND, Snapshot, VoiceFilter},
     hotkeys::Action,
     size::{Quality, Resolution},
     text::Language,
@@ -18,7 +18,7 @@ use rewindeck_core::{
 use rewindeck_ui::{
     BADGE, Badge, Desk, DriverState, Export, Page, Section, Shape, TOAST, Toast, ToastClick, Video, VideoState, badges,
     demo::{
-        DemoLibrary, DemoShell, idle, installed, release, running,
+        DemoLibrary, DemoShell, idle, installed, on_nvidia, release, running,
         stage::{Show, Stage, Stand, stages},
         videos,
     },
@@ -59,8 +59,8 @@ impl World {
     fn fingerprint(&mut self) -> String {
         let playback = rewindeck_ui::Shell::player(&mut self.stand.stage.shell).playback();
         let Stand { screen, desk, stage, .. } = &self.stand;
-        let DemoShell { log, exporter, driver, journal, .. } = &stage.shell;
-        let window = format!("{desk:?} {:?} {} {:?} {}", exporter.state, exporter.clips.len(), driver.log, journal.opened);
+        let DemoShell { log, exporter, driver, journal, startup, .. } = &stage.shell;
+        let window = format!("{desk:?} {:?} {} {:?} {} {startup:?}", exporter.state, exporter.clips.len(), driver.log, journal.opened);
         format!("{:?} {log:?} {playback:?} {screen:?} {window}", self.requests)
     }
 }
@@ -409,9 +409,17 @@ fn hotkeys_are_captured_checked_and_reset() {
     assert!(harness.state().stand.screen.is_capturing_hotkey());
     press(&mut harness, Modifiers::ALT, Key::F9);
     harness.get_by_label("Alt+F9 já serve para começar ou parar a gravação. Aperte outra combinação.");
-    key(&mut harness, Key::K);
-    harness.get_by_label("Junte Ctrl ou Alt. Sozinha, só uma tecla de F1 a F12.");
     assert_eq!(harness.state().requests, []);
+    // Uma tecla sozinha vale. A de escrever ganha um aviso.
+    let warning = "Uma letra, um número ou o espaço sozinho deixa de funcionar nos jogos e no chat.";
+    key(&mut harness, Key::End);
+    assert_eq!(control(&harness, row).value().as_deref(), Some("End"));
+    assert!(harness.query_by_label(warning).is_none());
+    click(&mut harness, row);
+    key(&mut harness, Key::K);
+    assert_eq!(control(&harness, row).value().as_deref(), Some("K"));
+    harness.get_by_label(warning);
+    click(&mut harness, row);
     press(&mut harness, Modifiers::CTRL | Modifiers::SHIFT, Key::K);
     assert!(!harness.state().stand.screen.is_capturing_hotkey());
     assert_eq!(control(&harness, row).value().as_deref(), Some("Ctrl+Shift+K"));
@@ -503,7 +511,7 @@ fn the_gallery_trims_and_deletes() {
     let DemoLibrary::Ready(left) = &harness.state().stand.stage.shell.library else { panic!("galeria sumiu") };
     assert!(left.iter().all(|video| video.path != source));
 
-    click(&mut harness, "Gravação 2026-12-23 21-40-12");
+    click(&mut harness, &videos()[0].name());
     harness.get_by_label("Este vídeo ainda está sendo gravado");
     assert!(control(&harness, "Excluir").accesskit_node().is_disabled());
     assert!(controls(&harness).iter().all(|node| !name(node).ends_with(" Tocar")));
@@ -731,6 +739,74 @@ fn the_desk_changes_the_settings() {
     harness.get_by_label("Interface rendering");
 }
 
+/// O texto que vai para a área de transferência nos próximos quadros.
+fn copied(harness: &mut Harness<World>) -> String {
+    let copied = (0..3).find_map(|_| {
+        harness.step();
+        harness.output().platform_output.commands.iter().find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+    });
+    copied.expect("nada foi copiado")
+}
+
+#[test]
+fn one_line_of_the_log_is_copied_by_its_button_and_by_the_keyboard() {
+    let mut harness = desk(Section::Logs, idle());
+    let first = shell(&mut harness).journal.entries[1].text.lines().next().unwrap().to_owned();
+    click(&mut harness, &first);
+    control(&harness, "Copiar linha").click();
+    let whole = copied(&mut harness);
+    assert!(whole.starts_with("2026-12-24 18:02:07.129 ERROR rewindeck: a janela não abriu"), "{whole}");
+    assert!(whole.ends_with("segunda linha do mesmo recado"), "o recado inteiro: {whole}");
+
+    harness.event(egui::Event::Copy);
+    assert_eq!(copied(&mut harness), whole);
+}
+
+#[test]
+fn starting_with_windows_is_turned_off_and_on_in_the_preferences() {
+    let mut harness = desk(Section::Settings(Page::Preferences), idle());
+    for wanted in [false, true] {
+        click(&mut harness, "Iniciar com o Windows");
+        assert_eq!(shell(&mut harness).startup.0, Some(wanted));
+    }
+}
+
+/// Ligar reinicia a placa: nada acontece sem a segunda confirmação.
+#[test]
+fn nvfbc_is_only_turned_on_after_a_question() {
+    let off = || on_nvidia(NvFbcState::Off);
+    for mut harness in [desk(Section::Settings(Page::Diagnostics), off()), page(Page::Diagnostics, off())] {
+        click(&mut harness, "Ligar o NvFBC");
+        assert!(shell(&mut harness).log.is_empty());
+        click(&mut harness, "Cancelar");
+        assert!(shell(&mut harness).log.is_empty());
+        click(&mut harness, "Ligar o NvFBC");
+        click(&mut harness, "Ligar agora");
+        assert_eq!(shell(&mut harness).log, ["nvfbc on"]);
+    }
+    for state in [NvFbcState::Ready, NvFbcState::Blocked] {
+        let harness = desk(Section::Settings(Page::Diagnostics), on_nvidia(state));
+        assert!(harness.query_by_label("Ligar o NvFBC").is_none(), "{state:?}: não há o que ligar");
+    }
+}
+
+#[test]
+fn the_gallery_is_separated_by_game() {
+    let mut harness = desk(Section::Gallery, idle());
+    for name in ["Estrada Infinita", "Área de trabalho", "Sem jogo"] {
+        harness.get_by_label(name);
+    }
+    harness.get_by_label("Procurar pelo nome").focus();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("estrada".into()));
+    harness.run_steps(3);
+    harness.get_by_label("Estrada Infinita");
+    assert!(harness.query_by_label("Área de trabalho").is_none() && harness.query_by_label("Sem jogo").is_none());
+}
+
 #[test]
 fn the_desk_filters_and_copies_the_logs() {
     let mut harness = desk(Section::Logs, idle());
@@ -746,15 +822,8 @@ fn the_desk_filters_and_copies_the_logs() {
 
     click(&mut harness, "Avisos e erros");
     assert_eq!(lines(&harness).len(), 2);
-    control(&harness, "Copiar").click();
-    let copied = (0..3).find_map(|_| {
-        harness.step();
-        harness.output().platform_output.commands.iter().find_map(|command| match command {
-            egui::OutputCommand::CopyText(text) => Some(text.clone()),
-            _ => None,
-        })
-    });
-    let copied = copied.expect("nada foi copiado");
+    control(&harness, "Copiar tudo").click();
+    let copied = copied(&mut harness);
     assert!(copied.starts_with("2026-12-24 18:02:07.129 ERROR rewindeck: a janela não abriu"), "na ordem em que aconteceu: {copied}");
     assert!(copied.ends_with("WARN rewindeck_win::fps: a sessão de FPS não encerrou: erro 5"), "{copied}");
 

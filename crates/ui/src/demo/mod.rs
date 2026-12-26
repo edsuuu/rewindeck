@@ -11,14 +11,14 @@ use std::{
 use egui::{ColorImage, TextureId};
 use rewindeck_core::{
     black::{PROBE_SIZE, Verdict},
-    contract::{CaptureStatus, Method, Probe, SECOND, Snapshot, Tick},
+    contract::{CaptureStatus, Method, NvFbcState, Probe, SECOND, Snapshot, Tick},
 };
 
 use crate::{
     scene,
     shell::{
         Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Outcome,
-        Playback, Player, Release, Severity, Shell, Video, VideoState,
+        Playback, Player, Release, STRIP_FRAMES, Severity, Shell, Startup, Video, VideoState,
     },
 };
 
@@ -35,6 +35,7 @@ pub struct DemoShell {
     pub exporter: DemoExporter,
     pub driver: DemoDriver,
     pub journal: DemoJournal,
+    pub startup: DemoStartup,
     pub fps: Option<Fps>,
     pub backdrop: Option<TextureId>,
     /// O que a pessoa "escolhe" na janela do sistema.
@@ -53,6 +54,7 @@ impl Default for DemoShell {
             exporter: DemoExporter::default(),
             driver: DemoDriver::default(),
             journal: DemoJournal::default(),
+            startup: DemoStartup(Some(true)),
             fps: Some(Fps { value: 144, source: FpsSource::Events }),
             backdrop: None,
             choice: Some(PathBuf::from("Jogos/Clipes")),
@@ -118,6 +120,11 @@ impl Shell for DemoShell {
     fn backdrop(&self) -> Option<TextureId> {
         self.backdrop
     }
+
+    fn turn_on_nvfbc(&mut self) -> Outcome {
+        self.log.push("nvfbc on".into());
+        self.outcome()
+    }
 }
 
 impl DeskShell for DemoShell {
@@ -142,6 +149,25 @@ impl DeskShell for DemoShell {
 
     fn journal(&mut self) -> &mut dyn Journal {
         &mut self.journal
+    }
+
+    fn startup(&mut self) -> &mut dyn Startup {
+        &mut self.startup
+    }
+}
+
+/// Se o programa abre com o Windows de mentira.
+#[derive(Debug)]
+pub struct DemoStartup(pub Option<bool>);
+
+impl Startup for DemoStartup {
+    fn is_on(&self) -> Option<bool> {
+        self.0
+    }
+
+    fn set(&mut self, on: bool) -> Outcome {
+        self.0 = Some(on);
+        Ok(())
     }
 }
 
@@ -268,6 +294,7 @@ pub struct DemoPlayer {
     opened: Option<Playback>,
     since: Option<Instant>,
     frame: Option<(Tick, Arc<ColorImage>)>,
+    strip: Vec<Option<Arc<ColorImage>>>,
 }
 
 impl DemoPlayer {
@@ -286,6 +313,7 @@ impl Player for DemoPlayer {
         let length = self.measure.and_then(|measure| measure(video)).unwrap_or(95 * SECOND);
         self.opened = Some(Playback { position: 0, length, playing: false, volume: 0.8 });
         self.since = None;
+        self.strip.clear();
         Ok(())
     }
 
@@ -293,6 +321,7 @@ impl Player for DemoPlayer {
         self.opened = None;
         self.since = None;
         self.frame = None;
+        self.strip.clear();
     }
 
     fn play(&mut self, playing: bool) {
@@ -329,6 +358,15 @@ impl Player for DemoPlayer {
         }
         self.frame.as_ref().map(|(_, image)| image.clone())
     }
+
+    fn strip(&mut self) -> Vec<Option<Arc<ColorImage>>> {
+        let Some(playback) = self.opened else { return Vec::new() };
+        if self.strip.is_empty() {
+            let moment = |index: usize| playback.length as f64 / SECOND as f64 * (index as f64 + 0.5) / STRIP_FRAMES as f64;
+            self.strip = (0..STRIP_FRAMES).map(|index| Some(Arc::new(scene::draw([96, 54], moment(index))))).collect();
+        }
+        self.strip.clone()
+    }
 }
 
 /// Desenhadas uma vez só: os testes montam centenas de galerias.
@@ -338,6 +376,7 @@ static THUMBNAILS: LazyLock<[Arc<ColorImage>; 6]> =
 fn video(name: &str, length: Option<Tick>, bytes: u64, state: VideoState, thumbnail: Option<usize>) -> Video {
     Video {
         path: PathBuf::from("Vídeos/Rewindeck").join(format!("{name}.mp4")),
+        game: None,
         length,
         bytes,
         state,
@@ -345,19 +384,29 @@ fn video(name: &str, length: Option<Tick>, bytes: u64, state: VideoState, thumbn
     }
 }
 
+impl Video {
+    /// Na pasta deste jogo.
+    fn of(mut self, game: &str) -> Self {
+        self.path = PathBuf::from("Vídeos/Rewindeck").join(game).join(self.path.file_name().unwrap_or_default());
+        self.game = Some(game.into());
+        self
+    }
+}
+
 /// Um de cada caso: gravando, comum, nome longo, pasta de jogo e arquivo que não abre.
 pub fn videos() -> Vec<Video> {
     vec![
-        video("Gravação 2026-12-23 21-40-12", None, 412_000_000, VideoState::Recording, None),
-        video("Replay 2026-12-23 21-32-05", Some(95 * SECOND), 593_000_000, VideoState::Ready, Some(0)),
+        video("Estrada Infinita 2026-12-23 21.40.12", None, 412_000_000, VideoState::Recording, None).of("Estrada Infinita"),
+        video("Estrada Infinita 2026-12-23 21.32.05", Some(95 * SECOND), 593_000_000, VideoState::Ready, Some(0)).of("Estrada Infinita"),
         video(
             "Última volta da estrada do amanhecer com a turma toda, sem bater nenhuma vez e com o som separado 2026-12-22",
             Some(3725 * SECOND),
             23_281_000_000,
             VideoState::Ready,
             Some(1),
-        ),
-        video("Replay 2026-12-21 19-03-44", Some(300 * SECOND), 1_875_000_000, VideoState::Ready, Some(2)),
+        )
+        .of("Estrada Infinita"),
+        video("Área de trabalho 2026-12-21 19.03.44", Some(300 * SECOND), 1_875_000_000, VideoState::Ready, Some(2)).of("Área de trabalho"),
         video("Gravação 2026-12-20 23-59-01", None, 18_000_000, VideoState::Broken, None),
         video("Replay 2026-12-19 20-15-30", Some(15 * SECOND), 94_000_000, VideoState::Ready, Some(3)),
         video("Gravação 2026-12-18 18-22-10", Some(1260 * SECOND), 7_875_000_000, VideoState::Ready, Some(4)),
@@ -381,6 +430,16 @@ pub fn idle() -> Snapshot {
 pub fn running(verdict: Verdict) -> Snapshot {
     let capture = CaptureStatus { method: Some(Method::Wgc), verdict, probes: probes(verdict), ..Default::default() };
     Snapshot { replay: Some(247 * SECOND), recording: Some(754 * SECOND), capture, ..idle() }
+}
+
+/// O mesmo, numa placa NVIDIA. Pronto, é o NvFBC que grava; impedido, a captura está com o Windows.
+pub fn on_nvidia(nvfbc: NvFbcState) -> Snapshot {
+    let mut snapshot = running(Verdict::Same);
+    snapshot.capture.nvfbc = nvfbc;
+    if nvfbc == NvFbcState::Ready {
+        (snapshot.capture.method, snapshot.capture.verdict, snapshot.capture.probes) = (Some(Method::NvFbc), Verdict::NotChecked, None);
+    }
+    snapshot
 }
 
 /// As duas imagens que levariam a `verdict`, com o WGC em uso.

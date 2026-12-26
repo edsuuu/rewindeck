@@ -13,10 +13,7 @@ use rewindeck_engine::{
 };
 
 use crate::{
-    capture::{
-        self,
-        affinity::{blocks_nvfbc, protected_windows},
-    },
+    capture::{self, affinity::protected_windows, nvfbc_driver::NvFbcWatch},
     clock::SystemClock,
     device,
     encode::{Settings, aac::AacEncoder, codec_name, mf::MfEncoder, nvenc::NvencEncoder},
@@ -40,6 +37,7 @@ pub fn screen(
     // A que some da imagem não deixa região preta, e o aviso é sobre região preta.
     let black_windows = || protected_windows().into_iter().filter(|window| !window.invisible && !window.title.is_empty());
     let protected_windows = Box::new(move || black_windows().map(|window| window.title).collect());
+    let mut watch = NvFbcWatch::default();
     Ok(Box::new(Switcher::new(Setup {
         monitor: monitor.name,
         size,
@@ -48,7 +46,7 @@ pub fn screen(
         wgc,
         dda,
         nvfbc,
-        nvfbc_blocked: Box::new(blocks_nvfbc),
+        nvfbc_state: Box::new(move || watch.state()),
         protected_windows,
     })))
 }

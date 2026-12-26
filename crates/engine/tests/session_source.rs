@@ -38,7 +38,7 @@ impl VideoSource for FakeCapture {
 
     fn select(&mut self, choice: MethodChoice) {
         self.asked.lock().unwrap().push(choice);
-        self.status = CaptureStatus { method: Some(Method::Dda), choice, verdict: Verdict::Hole, probes: None };
+        self.status = CaptureStatus { method: Some(Method::Dda), choice, verdict: Verdict::Hole, ..Default::default() };
         self.notices.push(switched());
     }
 
@@ -85,7 +85,7 @@ fn a_method_request_reaches_the_capture_and_its_answer_comes_back() {
 
     assert_eq!(*asked.lock().unwrap(), [choice]);
     assert_eq!(notices(&after), [switched()]);
-    let expected = CaptureStatus { method: Some(Method::Dda), choice, verdict: Verdict::Hole, probes: None };
+    let expected = CaptureStatus { method: Some(Method::Dda), choice, verdict: Verdict::Hole, ..Default::default() };
     let Some(Event::Snapshot(snapshot)) = after.last() else { panic!("o passo não trouxe o retrato do motor") };
     assert_eq!(snapshot.capture, expected);
     assert_eq!(snapshot.config.capture.choice, choice);

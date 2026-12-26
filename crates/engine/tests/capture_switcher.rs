@@ -7,7 +7,7 @@ mod support;
 
 use rewindeck_core::{
     black::Verdict,
-    contract::{Error, Method, MethodChoice, Notice, SECOND, Tick},
+    contract::{Error, Method, MethodChoice, Notice, NvFbcState, SECOND, Tick},
     pacing,
 };
 use rewindeck_engine::{
@@ -128,7 +128,8 @@ fn nvfbc_returns_as_soon_as_the_protected_window_leaves() {
     setup.nvfbc = Some(screen::open(Method::NvFbc, |at| Moment { fails: (SECOND..40 * SECOND).contains(&at), ..good(at) }, &log));
     let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let clock = now.clone();
-    setup.nvfbc_blocked = Box::new(move || blocked(clock.load(std::sync::atomic::Ordering::SeqCst)));
+    setup.nvfbc_state =
+        Box::new(move || if blocked(clock.load(std::sync::atomic::Ordering::SeqCst)) { NvFbcState::Blocked } else { NvFbcState::Ready });
     let mut run = Run::new(setup);
     let mut opened = 0;
     for step in 1..=90 {
@@ -145,14 +146,41 @@ fn nvfbc_returns_as_soon_as_the_protected_window_leaves() {
     assert_eq!(total, opened + 1, "bloqueado, ele não é aberto à toa");
 }
 
-/// O sinal que vai e volta não vira um aviso por vez.
+/// Um driver recém-instalado vem com o NvFBC desligado. A pessoa é avisada uma vez, e ele volta sozinho quando é ligado,
+/// mesmo num driver que não sabe responder se está ligado.
 #[test]
-fn protected_content_that_blinks_is_told_once() {
+fn nvfbc_off_in_the_driver_is_told_once_and_comes_back_when_turned_on() {
+    for driver_answers in [true, false] {
+        let (mut setup, log) = setup(good, good);
+        setup.nvfbc = Some(screen::open(Method::NvFbc, |at| Moment { off: at < 40 * SECOND, ..good(at) }, &log));
+        let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let clock = now.clone();
+        setup.nvfbc_state = Box::new(move || {
+            let off = driver_answers && clock.load(std::sync::atomic::Ordering::SeqCst) < 40 * SECOND;
+            if off { NvFbcState::Off } else { NvFbcState::Ready }
+        });
+        let mut run = Run::new(setup);
+        for second in 0..110 {
+            now.store(second * SECOND, std::sync::atomic::Ordering::SeqCst);
+            run.until((second + 1) * SECOND);
+            if second == 20 {
+                assert_eq!(run.switcher.status().nvfbc, NvFbcState::Off);
+                assert_eq!(run.switcher.status().method, Some(Method::Wgc));
+            }
+        }
+        assert_eq!(run.notices.iter().filter(|(_, notice)| *notice == Notice::NvFbcOff).count(), 1);
+        let status = run.switcher.status();
+        assert_eq!((status.method, status.nvfbc), (Some(Method::NvFbc), NvFbcState::Ready), "responde: {driver_answers}");
+    }
+}
+
+/// O Windows liga esse sinal com a tela inteira visível: sem janela protegida, não há o que avisar.
+#[test]
+fn the_protected_signal_without_a_window_is_not_a_notice() {
     let (setup, _) = setup(good, |at| Moment { protected: at / (3 * SECOND) % 2 == 1, ..Default::default() });
     let mut run = Run::new(setup);
     run.until(60 * SECOND);
-    let notices: Vec<_> = run.notices.iter().map(|(_, notice)| notice.clone()).collect();
-    assert_eq!(notices, [Notice::ProtectedContent { window: None }]);
+    assert!(run.notices.is_empty(), "{:?}", run.notices);
 }
 
 #[test]
@@ -503,7 +531,7 @@ fn protected_content_is_told_once_and_does_not_switch() {
 
     assert_eq!(run.first_from(Method::Dda), None);
     let notices: Vec<_> = run.notices.iter().map(|(_, notice)| notice.clone()).collect();
-    assert_eq!(notices, [Notice::ProtectedContent { window: None }, Notice::ProtectedContent { window: Some("Cofre".into()) }]);
+    assert_eq!(notices, [Notice::ProtectedContent { window: "Cofre".into() }]);
     assert_eq!(run.switcher.status().verdict, Verdict::Protected);
 }
 

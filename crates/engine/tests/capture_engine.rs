@@ -108,7 +108,7 @@ fn a_hole_becomes_a_notice_and_leaves_the_video() {
 }
 
 #[test]
-fn protected_content_becomes_a_notice_and_the_recording_goes_on() {
+fn protected_content_does_not_stop_the_recording() {
     let (setup, _) = setup(good, |at| Moment { protected: (3 * SECOND..5 * SECOND).contains(&at), ..Default::default() });
     let mut studio = Studio::new(setup);
     studio.engine.handle(Request::StartRecording).unwrap();
@@ -117,7 +117,7 @@ fn protected_content_becomes_a_notice_and_the_recording_goes_on() {
     studio.record_until(8 * SECOND);
     let path = studio.finish(1);
 
-    assert_eq!(studio.notices, [Notice::RecordingStarted, Notice::ProtectedContent { window: None }]);
+    assert_eq!(studio.notices, [Notice::RecordingStarted], "sem janela protegida, o sinal do Windows não vira aviso");
     assert_eq!(studio.engine.snapshot().capture.method, Some(Method::Wgc));
     assert_whole(&path, 8);
 }

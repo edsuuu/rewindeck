@@ -13,6 +13,7 @@ The image comes from demo mode, with a drawn scene in place of a game.
 - **Replay:** keeps from 15 seconds to 30 minutes on disk and saves when you ask.
 - **Recording:** the full screen to MP4, at 30, 60 or 120 frames per second and 10 to 130 Mbps.
 - **Gallery and trimming:** plays videos, and the overlay trims them without quality loss. The editor in the window cuts at the exact frame, removes the sound or makes the video vertical (9:16). If the start is not on a keyframe, or if the shape changes, the picture is re-encoded in H.264.
+- **Folders per game:** each video goes to the folder of the open game, and the gallery is split by game. Outside a game, it goes to "Área de trabalho" (desktop).
 - **Sound:** system and microphone, mixed or on separate tracks, with a noise filter for the microphone.
 - **FPS:** a counter in the corner. Windows only allows counting the game's frames for administrators or members of the Performance Log Users group. For other accounts, the number comes from the capture and only shows with Replay or recording on.
 - **NVIDIA driver:** tells you when a new one is out. It only downloads and opens the installer if you ask.
@@ -25,10 +26,13 @@ The image comes from demo mode, with a drawn scene in place of a game.
 | Alt+F9 | Start or stop recording |
 | Alt+F12 | Show or hide the FPS counter |
 
+Each one can be changed, even to a single key such as End.
+
 ## Known limits
 
 - There is no ready-made download. You have to build it.
-- Only the main monitor is recorded.
+- Only the main monitor is recorded. If another one becomes the main monitor during a recording, that recording ends and a new one starts there.
+- Changing the NVIDIA driver may turn NvFBC off. The Diagnostics page shows this and has a button to turn it on, which restarts the graphics card.
 - Protected video, such as DRM streaming, comes out black. The app warns you and keeps recording the rest.
 - On NVIDIA cards, Rewindeck's own notices and status badge show up in the video.
 - In a video recorded on an NVIDIA card and opened in full screen, the Windows clock looked faded. The cause has not been found yet.
@@ -52,7 +56,7 @@ cargo build --release --locked -p rewindeck
 .\target\release\rewindeck.exe
 ```
 
-Per-user installer, created in `target\`. It is not signed, and it makes Rewindeck open with Windows, which you can turn off in Task Manager:
+Installer, created in `target\`. It is not signed, installs to Program Files and asks for administrator once. After that, Rewindeck opens with Windows as administrator, without asking. You can turn this off in Preferences:
 
 ```powershell
 winget install NSIS.NSIS

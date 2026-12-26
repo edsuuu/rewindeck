@@ -11,6 +11,7 @@ mod icons;
 mod kit;
 mod motion;
 mod notices;
+mod nvfbc_entry;
 pub mod scene;
 mod screen;
 mod shell;
@@ -26,6 +27,6 @@ pub use notices::{NOTICE, NoticeLayout, Notices, notice_text};
 pub use screen::{Page, Screen};
 pub use shell::{
     Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Outcome, Playback,
-    Player, Release, Severity, Shape, Shell, Video, VideoState,
+    Player, Release, STRIP_FRAMES, Severity, Shape, Shell, Startup, Video, VideoState,
 };
 pub use toast::{TOAST, Toast, ToastClick};

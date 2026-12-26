@@ -90,6 +90,7 @@ pub fn record(notice: &Notice) {
         Notice::NoSpace { .. }
         | Notice::HotkeyTaken { .. }
         | Notice::ProtectedContent { .. }
+        | Notice::NvFbcOff
         | Notice::Restarted { .. }
         | Notice::EncoderFallback { .. }
         | Notice::FramesDropped { .. }

@@ -1,4 +1,5 @@
-﻿; Instalador do Rewindeck. Instala só para a pessoa atual, sem pedir administrador.
+﻿; Instalador do Rewindeck. Pede administrador uma vez: é ele que deixa o programa abrir como administrador, com o Windows ou
+; pelo ícone, sem perguntar de novo. Por isso o programa fica em Arquivos de Programas, onde só um administrador o troca.
 ; Uma versão maior entra por cima da instalada; ajustes e vídeos ficam em outras pastas e não são tocados.
 ; Quem compila é installer\build.ps1, que passa a versão do Cargo.toml em /DVERSION.
 
@@ -23,9 +24,8 @@ SetCompressor /SOLID lzma
 
 Name "${APP}"
 OutFile "${OUT}"
-InstallDir "$LOCALAPPDATA\Programs\${APP}"
-InstallDirRegKey HKCU "${REGKEY}" "InstallDir"
-RequestExecutionLevel user
+InstallDir "$PROGRAMFILES64\${APP}"
+RequestExecutionLevel admin
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName"     "${APP}"
@@ -38,11 +38,10 @@ VIAddVersionKey "LegalCopyright"  "Apache-2.0"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
-; Numa atualização a pasta já está escolhida. Trocá-la deixaria a cópia antiga para trás.
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenInstalled
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
+; Pelo Explorer, o programa abre como abriria pelo ícone.
+!define MUI_FINISHPAGE_RUN "$WINDIR\explorer.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS "$\"$INSTDIR\${EXE}$\""
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP}"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -50,14 +49,17 @@ VIAddVersionKey "LegalCopyright"  "Apache-2.0"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
 Var Installed
+; Até a versão 0.8 cada pessoa tinha a cópia dela, na pasta dela.
+Var OldDir
 
 ; O Windows não deixa trocar um programa aberto. Não o fechamos à força: pode haver gravação em andamento.
 !macro WaitForExit prefix
+  ; Recebe a pasta do programa em $1.
   Function ${prefix}WaitForExit
     retry:
-      IfFileExists "$INSTDIR\${EXE}" 0 free
+      IfFileExists "$1\${EXE}" 0 free
       ClearErrors
-      FileOpen $0 "$INSTDIR\${EXE}" a
+      FileOpen $0 "$1\${EXE}" a
       IfErrors busy
       FileClose $0
       Goto free
@@ -74,7 +76,11 @@ Var Installed
 !insertmacro WaitForExit "un."
 
 Function .onInit
-  ReadRegStr $Installed HKCU "${REGKEY}" "Version"
+  SetRegView 64
+  ReadRegStr $OldDir HKCU "${REGKEY}" "InstallDir"
+  ReadRegStr $Installed HKLM "${REGKEY}" "Version"
+  StrCmp $Installed "" 0 +2
+    ReadRegStr $Installed HKCU "${REGKEY}" "Version"
   StrCmp $Installed "" done
   ${VersionCompare} "$Installed" "${VERSION}" $0
   StrCmp $0 1 0 done
@@ -86,43 +92,66 @@ Function .onInit
   done:
 FunctionEnd
 
-Function SkipWhenInstalled
-  StrCmp $Installed "" +2
-    Abort
+Function un.onInit
+  SetRegView 64
+FunctionEnd
+
+; Tira a cópia antiga. Ajustes e vídeos ficam em outras pastas, e continuam valendo.
+Function RemoveOld
+  StrCmp $OldDir "" done
+  StrCmp $OldDir "$INSTDIR" keys
+  Delete "$OldDir\${EXE}"
+  Delete "$OldDir\uninstall.exe"
+  RMDir "$OldDir"
+  keys:
+  DeleteRegValue HKCU "${RUNKEY}" "${APP}"
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  DeleteRegKey HKCU "${REGKEY}"
+  done:
 FunctionEnd
 
 Section
+  StrCpy $1 "$INSTDIR"
   Call WaitForExit
+  StrCmp $OldDir "" +3
+    StrCpy $1 "$OldDir"
+    Call WaitForExit
   SetOutPath "$INSTDIR"
   File "${ROOT}\target\release\${EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}"
 
-  ; Abre com o Windows, direto na bandeja. Quem desligar no Gerenciador de Tarefas continua com ele desligado.
-  WriteRegStr HKCU "${RUNKEY}" "${APP}" '"$INSTDIR\${EXE}"'
+  ; Abre com o Windows, direto na bandeja e como administrador. Quem desligou isso nas Preferências continua com ele desligado.
+  ExecWait '"$INSTDIR\${EXE}" startup-install' $0
+  StrCmp $0 0 +3
+    MessageBox MB_OK|MB_ICONEXCLAMATION \
+      "O ${APP} foi instalado, mas o Windows não deixou ele abrir sozinho como administrador." /SD IDOK
+    SetErrorLevel 4
+  Call RemoveOld
 
-  WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "${REGKEY}" "Version" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APP}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${APP}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
-  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  WriteRegStr HKLM "${REGKEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "${REGKEY}" "Version" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APP}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${APP}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
+  WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
+  StrCpy $1 "$INSTDIR"
   Call un.WaitForExit
+  ExecWait '"$INSTDIR\${EXE}" startup-remove'
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   RMDir "$INSTDIR"
-  DeleteRegValue HKCU "${RUNKEY}" "${APP}"
-  DeleteRegKey HKCU "${REGKEY}"
-  DeleteRegKey HKCU "${UNINSTKEY}"
+  DeleteRegKey HKLM "${REGKEY}"
+  DeleteRegKey HKLM "${UNINSTKEY}"
 SectionEnd

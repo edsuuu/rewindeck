@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use egui::{Align2, Color32, Rect, ScrollArea, UiBuilder, accesskit::Role, pos2, scroll_area::ScrollBarVisibility, vec2};
+use egui::{
+    Align2, Color32, Event, Rect, ScrollArea, UiBuilder, accesskit::Role, pos2, scroll_area::ScrollBarVisibility,
+    text_selection::LabelSelectionState, vec2,
+};
 
 use super::pieces::{self, Field, line};
 use crate::{
@@ -17,6 +20,8 @@ const ROW: f32 = 30.0;
 /// O recado escolhido, inteiro.
 const DETAIL: f32 = 150.0;
 const GAP: f32 = 16.0;
+/// O botão de copiar de cada linha.
+const COPY: f32 = 26.0;
 /// Por quanto tempo o botão diz que copiou, em segundos.
 const COPIED: f64 = 2.0;
 
@@ -26,7 +31,8 @@ pub(super) struct LogsPage {
     least: Option<Severity>,
     search: String,
     chosen: Option<Entry>,
-    copied_at: Option<f64>,
+    /// Quando copiou, e se foi a lista inteira.
+    copied: Option<(f64, bool)>,
     failure: Option<String>,
 }
 
@@ -54,7 +60,7 @@ impl LogsPage {
             .filter(|entry| self.least.is_none_or(|least| entry.severity >= least))
             .filter(|entry| wanted.is_empty() || has(&entry.text) || has(&entry.source))
             .collect();
-        kit.locked(shown.is_empty(), |kit| self.copy(kit, button.translate(vec2(-166.0, 0.0)), &shown));
+        kit.locked(shown.is_empty(), |kit| self.copy_all(kit, button.translate(vec2(-166.0, 0.0)), &shown));
 
         let mut list = Rect::from_min_max(area.min + vec2(0.0, 128.0), area.max);
         if let Some(reason) = &self.failure {
@@ -73,9 +79,9 @@ impl LogsPage {
             };
             return explain(kit, list, icons::LIST, title, help);
         }
-        if let Some(chosen) = &self.chosen {
+        if let Some(chosen) = self.chosen.clone() {
             list.max.y -= DETAIL + GAP;
-            detail(kit, Rect::from_min_size(pos2(list.left(), list.bottom() + GAP), vec2(list.width(), DETAIL)), chosen);
+            self.detail(kit, Rect::from_min_size(pos2(list.left(), list.bottom() + GAP), vec2(list.width(), DETAIL)), &chosen);
         }
         self.rows(kit, list, &shown);
     }
@@ -99,23 +105,60 @@ impl LogsPage {
     }
 
     /// Copia o que está na tela, na ordem em que aconteceu, pronto para colar numa conversa.
-    fn copy(&mut self, kit: &mut Kit, rect: Rect, shown: &[&Entry]) {
-        let now = kit.ui.input(|input| input.time);
-        let copied = self.copied_at.is_some_and(|at| now - at < COPIED);
-        let (name, icon) = if copied { (kit.t("Copiado", "Copied"), icons::CHECK) } else { (kit.t("Copiar", "Copy"), icons::COPY) };
+    fn copy_all(&mut self, kit: &mut Kit, rect: Rect, shown: &[&Entry]) {
+        let (name, icon) = self.copy_label(kit, true, kit.t("Copiar tudo", "Copy all"));
         if pieces::labelled(kit, rect, "copy", name, icon).clicked() {
             let lines: Vec<String> = shown.iter().rev().map(|entry| whole(entry)).collect();
-            kit.ui.ctx().copy_text(lines.join("\n"));
-            self.copied_at = Some(now);
-            kit.ui.ctx().request_repaint();
+            self.copy(kit, lines.join("\n"), true);
         }
+    }
+
+    fn copy(&mut self, kit: &Kit, text: String, all: bool) {
+        kit.ui.ctx().copy_text(text);
+        self.copied = Some((kit.ui.input(|input| input.time), all));
+        kit.ui.ctx().request_repaint();
+    }
+
+    /// O botão diz por um instante que copiou.
+    fn copy_label(&self, kit: &Kit, all: bool, name: &'static str) -> (&'static str, &'static str) {
+        let now = kit.ui.input(|input| input.time);
+        let copied = self.copied.is_some_and(|(at, whole)| whole == all && now - at < COPIED);
+        if copied { (kit.t("Copiado", "Copied"), icons::CHECK) } else { (name, icons::COPY) }
+    }
+
+    /// O recado escolhido, inteiro. Ctrl+C copia o recado, ou só o pedaço marcado com o mouse.
+    fn detail(&mut self, kit: &mut Kit, rect: Rect, entry: &Entry) {
+        kit.fill(rect, theme::PANEL);
+        let inner = rect.shrink2(vec2(20.0, 14.0));
+        let button = Rect::from_min_size(pos2(inner.right() - 130.0, inner.top()), vec2(130.0, 32.0));
+        let (name, icon) = self.copy_label(kit, false, kit.t("Copiar linha", "Copy line"));
+        let clicked = pieces::labelled(kit, button, "copy line", name, icon).on_hover_text("Ctrl+C").clicked();
+        let ctx = kit.ui.ctx();
+        let marked = ctx.text_edit_focused() || ctx.plugin_opt::<LabelSelectionState>().is_some_and(|state| state.lock().has_selection());
+        let asked = !marked && kit.ui.input(|input| input.events.contains(&Event::Copy));
+        if clicked || asked {
+            self.copy(kit, whole(entry), false);
+        }
+        let (name, ink) = severity(kit, entry.severity);
+        line(kit, inner.min + vec2(0.0, 6.0), 70.0, name, bold(14.0), ink);
+        let source = format!("{}  {}", entry.at, entry.source);
+        let head = Rect::from_min_size(inner.min + vec2(70.0, 6.0), vec2(inner.width() - 216.0, 20.0));
+        kit.elided(head, Align2::LEFT_CENTER, &source, regular(14.0), theme::MUTED, 1);
+        let page = Rect::from_min_max(inner.min + vec2(0.0, 42.0), inner.max);
+        let mut ui = kit.ui.new_child(UiBuilder::new().max_rect(page).id_salt("whole line"));
+        ui.shrink_clip_rect(page);
+        ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded).show(&mut ui, |ui| {
+            ui.set_width(page.width() - 16.0);
+            let text = egui::RichText::new(&entry.text).font(regular(14.0)).color(theme::TEXT);
+            ui.add(egui::Label::new(text).wrap().selectable(true));
+        });
     }
 
     fn rows(&mut self, kit: &mut Kit, list: Rect, shown: &[&Entry]) {
         kit.fill(list, theme::SIDEBAR);
         let mut ui = kit.ui.new_child(UiBuilder::new().max_rect(list).id_salt("lines"));
         ui.shrink_clip_rect(list);
-        let mut chosen = None;
+        let (mut chosen, mut copied) = (None, None);
         ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded).show_viewport(
             &mut ui,
             |ui, viewport| {
@@ -126,12 +169,19 @@ impl LogsPage {
                 for (index, entry) in shown.iter().enumerate().take(last).skip(first) {
                     let rect = Rect::from_min_size(corner + vec2(0.0, ROW * index as f32), vec2(list.width(), ROW));
                     let selected = self.chosen.as_ref() == Some(entry);
-                    if row(&mut kit.over(ui), rect, index, entry, selected) {
-                        chosen = Some((!selected).then(|| (*entry).clone()));
+                    match row(&mut kit.over(ui), rect, index, entry, selected) {
+                        Click::None => {}
+                        Click::Line => chosen = Some((!selected).then(|| (*entry).clone())),
+                        Click::Copy => copied = Some((*entry).clone()),
                     }
                 }
             },
         );
+        if let Some(entry) = copied {
+            // Escolhida, a linha mostra embaixo o que foi copiado e que deu certo.
+            self.copy(kit, whole(&entry), false);
+            self.chosen = Some(entry);
+        }
         if let Some(chosen) = chosen {
             self.chosen = chosen;
             kit.ui.ctx().request_repaint();
@@ -139,8 +189,13 @@ impl LogsPage {
     }
 }
 
-/// Verdadeiro quando a pessoa clica.
-fn row(kit: &mut Kit, rect: Rect, index: usize, entry: &Entry, selected: bool) -> bool {
+enum Click {
+    None,
+    Line,
+    Copy,
+}
+
+fn row(kit: &mut Kit, rect: Rect, index: usize, entry: &Entry, selected: bool) -> Click {
     let first = entry.text.lines().next().unwrap_or_default();
     let state = State { selected: Some(selected), ..Default::default() };
     let response = kit.control(&format!("line {index}"), first, rect, Role::ListBoxOption, state);
@@ -152,26 +207,17 @@ fn row(kit: &mut Kit, rect: Rect, index: usize, entry: &Entry, selected: bool) -
     kit.paint(column(12.0, 150.0), Align2::LEFT_CENTER, at, regular(14.0), theme::MUTED);
     let (name, ink) = severity(kit, entry.severity);
     kit.paint(column(172.0, 60.0), Align2::LEFT_CENTER, name, bold(14.0), ink);
-    kit.elided(column(240.0, rect.width() - 262.0), Align2::LEFT_CENTER, first, regular(14.0), theme::TEXT, 1);
+    kit.elided(column(240.0, rect.width() - 262.0 - COPY), Align2::LEFT_CENTER, first, regular(14.0), theme::TEXT, 1);
     kit.ring(&response);
-    response.clicked()
-}
-
-fn detail(kit: &mut Kit, rect: Rect, entry: &Entry) {
-    kit.fill(rect, theme::PANEL);
-    let inner = rect.shrink2(vec2(20.0, 14.0));
-    let (name, ink) = severity(kit, entry.severity);
-    line(kit, inner.min, 70.0, name, bold(14.0), ink);
-    let source = format!("{}  {}", entry.at, entry.source);
-    let head = Rect::from_min_size(inner.min + vec2(70.0, 0.0), vec2(inner.width() - 70.0, 20.0));
-    kit.elided(head, Align2::LEFT_CENTER, &source, regular(14.0), theme::MUTED, 1);
-    let page = Rect::from_min_max(inner.min + vec2(0.0, 30.0), inner.max);
-    let mut ui = kit.ui.new_child(UiBuilder::new().max_rect(page).id_salt("whole line"));
-    ui.shrink_clip_rect(page);
-    ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded).show(&mut ui, |ui| {
-        ui.set_width(page.width() - 16.0);
-        ui.add(egui::Label::new(egui::RichText::new(&entry.text).font(regular(14.0)).color(theme::TEXT)).wrap());
-    });
+    // Só na linha em que o mouse está. Pelo teclado, a linha se escolhe e Ctrl+C copia.
+    if kit.ui.rect_contains_pointer(rect) {
+        let button = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(COPY, COPY));
+        let name = kit.t("Copiar linha", "Copy line");
+        if kit.icon_button(button, &format!("copy {index}"), name, icons::COPY).on_hover_text(name).clicked() {
+            return Click::Copy;
+        }
+    }
+    if response.clicked() { Click::Line } else { Click::None }
 }
 
 fn severity(kit: &Kit, severity: Severity) -> (&'static str, Color32) {

@@ -7,11 +7,14 @@ pub mod blink;
 pub mod capture;
 pub mod clock;
 pub mod device;
+pub mod elevation;
 pub mod encode;
 pub mod export;
 pub mod fps;
+pub mod game;
 pub mod instance;
 pub mod player;
+pub mod startup;
 pub mod window;
 
 use rewindeck_core::contract::Error;

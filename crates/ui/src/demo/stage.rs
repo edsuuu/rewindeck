@@ -5,12 +5,14 @@ use std::sync::{Arc, LazyLock};
 use egui::{Color32, ColorImage, Key, Modifiers, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use rewindeck_core::{
     black::Verdict,
-    contract::{Config, Corner, Method, MethodChoice, Notice, Reduction, Request, RestartReason, SECOND, Snapshot, VoiceFilter},
+    contract::{
+        Config, Corner, Method, MethodChoice, Notice, NvFbcState, Reduction, Request, RestartReason, SECOND, Snapshot, VoiceFilter,
+    },
     hotkeys::{Action, Combo},
     text::Language,
 };
 
-use super::{DemoLibrary, DemoShell, idle, installed, many_videos, release, running, videos};
+use super::{DemoLibrary, DemoShell, idle, installed, many_videos, on_nvidia, release, running, videos};
 use crate::{Desk, DriverState, Export, Notices, Page, Screen, Section, Shell, VideoState, badges, draw_badge, scene};
 
 static SCENE: LazyLock<Arc<ColorImage>> = LazyLock::new(|| Arc::new(scene::draw([960, 540], 4.0)));
@@ -139,6 +141,9 @@ pub fn stages() -> Vec<Stage> {
         screen("diagnostico-preto", Page::Diagnostics, running(AllBlack))
             .configured(|config| config.capture.choice = MethodChoice::Fixed(Method::Wgc)),
         screen("diagnostico-protegido", Page::Diagnostics, running(Protected)),
+        screen("diagnostico-nvfbc", Page::Diagnostics, on_nvidia(NvFbcState::Ready)),
+        screen("diagnostico-nvfbc-desligado", Page::Diagnostics, on_nvidia(NvFbcState::Off)),
+        screen("diagnostico-nvfbc-impedido", Page::Diagnostics, on_nvidia(NvFbcState::Blocked)),
         screen("preferencias", Page::Preferences, idle()),
         Stage::gallery("galeria", DemoLibrary::Ready(videos())),
         Stage::gallery("galeria-corte", DemoLibrary::Ready(videos()))
@@ -193,6 +198,9 @@ pub fn stages() -> Vec<Stage> {
         Stage::desk("janela-pastas", Section::Settings(Page::Folders), idle()),
         Stage::desk("janela-preferencias", Section::Settings(Page::Preferences), idle()),
         Stage::desk("janela-diagnostico", Section::Settings(Page::Diagnostics), running(Same)),
+        Stage::desk("janela-diagnostico-nvfbc", Section::Settings(Page::Diagnostics), on_nvidia(NvFbcState::Ready)),
+        Stage::desk("janela-diagnostico-desligado", Section::Settings(Page::Diagnostics), on_nvidia(NvFbcState::Off)),
+        Stage::desk("janela-diagnostico-impedido", Section::Settings(Page::Diagnostics), on_nvidia(NvFbcState::Blocked)),
         Stage::desk("janela-logs", Section::Logs, idle()),
         // Dez no menu ao lado, seis nos botões e filtros, e o erro é o quinto da lista.
         Stage::desk("janela-logs-recado", Section::Logs, idle()).press(none, Key::Tab, 21).press(none, Key::Enter, 1),
@@ -221,8 +229,8 @@ pub fn notices() -> Vec<Notice> {
         Notice::HotkeyTaken { combo: Combo { alt: true, control: false, shift: true, key: "F10".into() } },
         Notice::CaptureFailed { reason: "timeout".into() },
         Notice::CaptureRecovered,
-        Notice::ProtectedContent { window: None },
-        Notice::ProtectedContent { window: Some("Episódio 4 de uma série com um nome bem comprido - Navegador".into()) },
+        Notice::ProtectedContent { window: "Episódio 4 de uma série com um nome bem comprido - Navegador".into() },
+        Notice::NvFbcOff,
         Notice::MethodSwitched { monitor: "1".into(), from: Method::Wgc, to: Method::Dda },
         Notice::Restarted { reason: RestartReason::SizeChanged },
         Notice::Restarted { reason: RestartReason::ClockJumped },

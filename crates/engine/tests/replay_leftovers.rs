@@ -106,6 +106,7 @@ fn only_our_leftovers_without_an_owner_are_removed() {
     in_videos("Rewindeck 3.mp4");
     in_videos("Rewindeck 3.mkv.partial");
     in_videos("Outro 1.mp4.partial");
+    in_videos("Jogo/Outro 2026-01-01 00.00.00.mp4.partial");
     in_videos("Rewindeck.partial");
     in_videos("rewindeck-replay-1/seg-000001.bin");
     #[cfg(unix)]
@@ -122,6 +123,7 @@ fn only_our_leftovers_without_an_owner_are_removed() {
     in_temporary("rewindeck-replay-5-2/seg-000000.bin");
     in_temporary("rewindeck-replay-77/seg-000000.bin");
     in_videos("Rewindeck 1.mp4.partial");
+    in_videos("Jogo/Jogo 2026-01-01 00.00.00.mp4.partial");
 
     let mut holder = Holder::new(&used);
     clean(&temporary, &videos);

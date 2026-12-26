@@ -49,12 +49,60 @@ pub fn prepare(titles: &[&str]) -> bool {
 unsafe extern "system" fn without_frame(window: HWND, message: u32, wide: WPARAM, long: LPARAM, _id: usize, _data: usize) -> LRESULT {
     match message {
         WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => LRESULT(0),
+        WM_WINDOWPOSCHANGING => cut_size(window, message, wide, long, monitor_size()),
         // -1 é como se pede a troca de foco sem a pintura.
         // SAFETY: são os valores que o Windows mandou para esta janela.
         WM_NCACTIVATE => unsafe { DefSubclassProc(window, message, wide, LPARAM(-1)) },
         // SAFETY: os mesmos valores, sem mudança.
         _ => unsafe { DefSubclassProc(window, message, wide, long) },
     }
+}
+
+/// O maior lado que a placa aceita desenhar, no mínimo que o `wgpu` promete.
+const LARGEST: i32 = 8192;
+
+/// Impede que a janela com este título passe do que a placa desenha. Falso se ela ainda não existe. As de `prepare` já vêm assim.
+///
+/// Quando a escala do monitor muda, o `winit` multiplica o tamanho da janela por ela: 3840 pixels a 300% viram 11520.
+pub fn limit_size(title: &str) -> bool {
+    let Some(window) = find(title) else { return false };
+    // SAFETY: a janela é desta thread e está viva, e a função vale enquanto o programa roda. Pedir de novo não repete.
+    if !unsafe { SetWindowSubclass(window, Some(within_limits), 2, 0) }.as_bool() {
+        tracing::error!("a janela pode não resistir a uma troca de monitor");
+    }
+    true
+}
+
+unsafe extern "system" fn within_limits(window: HWND, message: u32, wide: WPARAM, long: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match message {
+        WM_WINDOWPOSCHANGING => cut_size(window, message, wide, long, (LARGEST, LARGEST)),
+        // SAFETY: os mesmos valores que o Windows mandou.
+        _ => unsafe { DefSubclassProc(window, message, wide, long) },
+    }
+}
+
+/// Deixa os outros decidirem o tamanho novo, e corta o que passar.
+fn cut_size(window: HWND, message: u32, wide: WPARAM, long: LPARAM, (width, height): (i32, i32)) -> LRESULT {
+    // SAFETY: nesta mensagem `long` aponta para um `WINDOWPOS` que quem recebe pode mudar, vivo até a volta.
+    unsafe {
+        let result = DefSubclassProc(window, message, wide, long);
+        if let Some(position) = (long.0 as *mut WINDOWPOS).as_mut()
+            && !position.flags.contains(SWP_NOSIZE)
+        {
+            (position.cx, position.cy) = (position.cx.min(width), position.cy.min(height));
+        }
+        result
+    }
+}
+
+/// O monitor principal, em pixels.
+fn monitor_size() -> (i32, i32) {
+    // SAFETY: sem ponteiros. Zero quer dizer que o Windows não sabe.
+    let side = |metric| match unsafe { GetSystemMetrics(metric) } {
+        0 => LARGEST,
+        side => side.min(LARGEST),
+    };
+    (side(SM_CXSCREEN), side(SM_CYSCREEN))
 }
 
 /// Tira da captura as janelas com estes títulos, ou as devolve.
@@ -169,4 +217,35 @@ unsafe extern "system" fn collect(window: HWND, windows: LPARAM) -> BOOL {
     // SAFETY: é o ponteiro que `find` passou, e ele espera a enumeração acabar.
     unsafe { &mut *(windows.0 as *mut Vec<HWND>) }.push(window);
     true.into()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use windows::core::{HSTRING, w};
+
+    use super::*;
+
+    /// Uma janela escondida, e o tamanho com que ela fica depois de alguém pedir 11520 × 6477.
+    fn asked_for_too_much(title: &str, protect: impl Fn()) -> (i32, i32) {
+        // SAFETY: a janela é desta thread, some no fim, e a saída é local.
+        unsafe {
+            let title = HSTRING::from(title);
+            let window = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), &title, WS_POPUP, 0, 0, 100, 100, None, None, None, None).unwrap();
+            protect();
+            SetWindowPos(window, None, 0, 0, 11520, 6477, SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+            let mut area = RECT::default();
+            GetClientRect(window, &mut area).unwrap();
+            DestroyWindow(window).unwrap();
+            (area.right, area.bottom)
+        }
+    }
+
+    /// Foi assim que o programa parou de responder numa troca de monitor de 100% para 300%.
+    #[test]
+    fn no_window_grows_past_what_the_card_draws() {
+        assert_eq!(asked_for_too_much("teste comum", || ()), (11520, 6477), "sem a proteção o Windows aceita");
+        assert_eq!(asked_for_too_much("teste limite", || assert!(limit_size("teste limite"))), (LARGEST, 6477));
+        assert_eq!(asked_for_too_much("teste monitor", || assert!(prepare(&["teste monitor"]))), monitor_size());
+    }
 }

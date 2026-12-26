@@ -28,7 +28,7 @@ pub struct TrackIndex {
     pub samples: Vec<Sample>,
     entry: SampleEntry,
     /// Largura e altura. Som não tem.
-    pub(crate) size: Option<(u16, u16)>,
+    pub size: Option<(u16, u16)>,
     /// Amostras de som que não tocam: as que o codificador pôs antes da primeira de verdade e as de antes do corte.
     delay: u32,
     /// Quadros fora da ordem de exibição. Nenhum arquivo nosso tem.

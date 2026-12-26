@@ -8,7 +8,7 @@ mod pieces;
 mod settings;
 mod sheet;
 
-use egui::{Align2, Rect, Ui, accesskit::Role, pos2, vec2};
+use egui::{Align2, Id, Rect, Ui, accesskit::Role, pos2, vec2};
 use rewindeck_core::{
     contract::{Request, Snapshot},
     hotkeys::Combo,
@@ -52,6 +52,8 @@ pub struct Desk {
     settings: Settings,
     logs: LogsPage,
     focus: Option<String>,
+    /// O controle que ganhou o foco por estar embaixo do mouse. O contorno sai com ele.
+    touched: Option<Id>,
 }
 
 impl Desk {
@@ -98,7 +100,11 @@ impl Desk {
         let language = snapshot.config.look.language;
         let mut focus = self.focus.take();
         // Com uma pergunta aberta, o menu ao lado espera a resposta.
-        let asking = self.section == Section::Gallery && self.gallery.is_asking();
+        let asking = match self.section {
+            Section::Gallery => self.gallery.is_asking(),
+            Section::Settings(_) => self.settings.is_asking(),
+            _ => false,
+        };
         let driver = shell.driver().state();
         let mut kit = Kit { ui, language, page: "desk", focus: &mut focus };
         kit.locked(asking, |kit| self.sidebar(kit, window, &driver));
@@ -115,7 +121,25 @@ impl Desk {
         if self.section != Section::Gallery {
             self.gallery.leave(shell);
         }
+        self.follow_mouse(ui.ctx());
         requests
+    }
+
+    /// Quem recebeu o foco do mouse o perde quando o mouse sai: senão sobra um contorno verde num item que não é o escolhido.
+    /// O foco do teclado, o de um texto e o do atalho que espera uma tecla ficam.
+    fn follow_mouse(&mut self, ctx: &egui::Context) {
+        let focused = ctx.memory(|memory| memory.focused()).filter(|_| !ctx.text_edit_focused() && !self.is_capturing_hotkey());
+        // `read_response` não serve: no quadro de um clique ele tira o foco de quem não está embaixo do mouse.
+        let under = |id: Id| ctx.interaction_snapshot(|now| now.hovered.contains(&id) || now.dragged == Some(id));
+        match focused {
+            Some(id) if under(id) => self.touched = focused,
+            Some(id) if self.touched == focused && ctx.input(|input| input.pointer.is_moving() || !input.pointer.has_pointer()) => {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+                self.touched = None;
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
     }
 
     fn sidebar(&mut self, kit: &mut Kit, window: Rect, driver: &DriverState) {

@@ -30,6 +30,7 @@ use crate::{
     film::Film,
     hotkeys::Registry,
     notice_demo::NoticeDemo,
+    rescue::Rescue,
     shell::AppShell,
 };
 
@@ -87,6 +88,7 @@ pub struct Parts {
     /// Largado, o ícone some.
     pub _tray: Option<TrayIcon>,
     pub wishes: Receiver<Wish>,
+    pub rescue: Rescue,
     pub counter: Option<Counter>,
     /// A demonstração desenha a cena, os indicadores e os avisos numa janela só, como se ela fosse o monitor.
     pub staged: bool,
@@ -118,6 +120,8 @@ pub struct App {
     /// Tamanho do monitor em pixels, e pixels por ponto, com que as janelas foram postas no lugar.
     monitor: Vec2,
     scale: f32,
+    /// A escala que o Windows dá ao monitor.
+    native: f32,
     counted_at: Instant,
     started: Instant,
     game: Option<TextureHandle>,
@@ -155,6 +159,7 @@ impl App {
             wanted_desk,
             monitor: Vec2::ZERO,
             scale: 0.0,
+            native: 0.0,
             counted_at: Instant::now(),
             started: Instant::now(),
             game: None,
@@ -298,7 +303,7 @@ impl App {
         {
             let titles = [TITLE, SMALL[0].0, SMALL[1].0, SMALL[2].0, SMALL[3].0];
             if !self.prepared {
-                self.prepared = rewindeck_win::window::prepare(&titles);
+                self.prepared = rewindeck_win::window::prepare(&titles) && rewindeck_win::window::limit_size(crate::desk::TITLE);
                 if !self.prepared {
                     ctx.request_repaint();
                     return;
@@ -348,15 +353,22 @@ impl App {
     /// A janela principal cobre o monitor menos uma linha: do tamanho exato, o Windows a trataria como tela cheia e
     /// tiraria o jogo do caminho rápido.
     fn cover_monitor(&mut self, ctx: &Context) {
-        let monitor = self.parts.shell.monitor_size().unwrap_or(self.monitor);
-        let scale = ctx.pixels_per_point();
-        // Num quadro que vai ser refeito a escala ainda é a velha, e as medidas sairiam nela.
-        if (monitor, scale) == (self.monitor, self.scale) || ctx.will_discard() {
+        // No meio de uma troca pode não haver monitor nenhum.
+        let Some(monitor) = self.parts.shell.monitor_size().filter(|monitor| monitor.min_elem() > 1.0) else { return };
+        let native = ctx.native_pixels_per_point().unwrap_or(1.0);
+        if (monitor, native) == (self.monitor, self.native) {
             return;
         }
-        (self.monitor, self.scale) = (monitor, scale);
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(0.0, 0.0)));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize((monitor - vec2(0.0, 1.0)) / scale));
+        let window = monitor - vec2(0.0, 1.0);
+        let scale = theme::scale(window);
+        if (ctx.pixels_per_point() / scale - 1.0).abs() > 0.001 {
+            // Ela só vale no quadro que vem, e as medidas de agora sairiam na escala velha.
+            ctx.set_zoom_factor(scale / native);
+            return ctx.request_repaint();
+        }
+        (self.monitor, self.scale, self.native) = (monitor, scale, native);
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::OuterPosition(pos2(0.0, 0.0)));
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::InnerSize(window / scale));
         for (index, (_, size)) in SMALL.iter().enumerate() {
             ctx.send_viewport_cmd_to(small_id(index), ViewportCommand::InnerSize(*size));
         }
@@ -584,7 +596,12 @@ impl eframe::App for App {
             self.watching = watch;
             self.parts.bridge.send(Command::Watch(watch));
         }
+        if self.parts.rescue.is_lost() {
+            return self.stop(ctx, None);
+        }
         if !self.parts.staged {
+            // Também escondida: os avisos aparecem num monitor novo antes de a sobreposição abrir.
+            self.cover_monitor(ctx);
             self.arrange(ctx);
         }
         self.smoke(ctx);
@@ -599,8 +616,6 @@ impl eframe::App for App {
             self.stage_hotkeys(ui);
             ctx.request_repaint();
         } else {
-            theme::fit(&ctx);
-            self.cover_monitor(&ctx);
             self.declare_small_windows(&ctx);
         }
         for request in self.screen.draw(ui, &self.snapshot, &mut self.parts.shell) {

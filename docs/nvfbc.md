@@ -66,14 +66,25 @@ em x64 (ver os testes em `nvfbc_keylase_abi.rs`):
 > usar os headers Linux para estas chamadas Windows. A ordem da vtable é
 > `setup, grab, cursor, sleep, release` (sem destrutor virtual).
 
+## Ligado ou desligado no driver
+
+O driver guarda se o NvFBC pode ser usado, e trocar de driver costuma desligá-lo: a
+criação da captura passa a responder **-5**, em qualquer programa. `NvFbcDriver`
+(`win/src/capture/nvfbc_driver.rs`) lê esse estado com `NvFBC_GetStatusEx`, que só
+consulta, e a interface mostra `NvFbcState`.
+
+> ⚠️ `NvFBC_Enable` **reinicia a placa de vídeo**: a tela pisca, e jogos e programas
+> podem fechar. Por isso ele nunca é chamado sozinho. Só o botão "Ligar o NvFBC", depois
+> de uma pergunta, abre o ajudante (`rewindeck nvfbc-on`), que espera o programa fechar,
+> liga e abre de novo.
+
 ## Seleção e o Switcher
 
 Ver `arquitetura.md` (seção do Switcher). Em resumo: `slots: [Slot; 3]`
 (`[Wgc, Dda, nvfbc]`), o `Auto` começa pelo NvFBC numa placa NVIDIA, e ele
 fica fora da comparação por sonda WGC×DDA.
 
-Na interface não há o que escolher: **Diagnóstico de tela preta** diz quando ele está
-em uso. Na CLI, `record` e `replay` aceitam `--method nvfbc`, que não tem reserva.
+**Diagnóstico de tela preta** diz como ele está e deixa voltar a ele. Na CLI, `record` e `replay` aceitam `--method nvfbc`, que não tem reserva.
 
 ## O defeito do relógio apagado (em aberto)
 
@@ -115,9 +126,10 @@ portátil para a conferência fica em
 
 ## Diagnóstico de viabilidade (`tools/nvfbc-probe`)
 
-Ferramenta separada que carrega `NvFBC64.dll` e chama `GetSDKVersion`, `Enable`,
+Ferramenta separada que carrega `NvFBC64.dll` e chama `GetSDKVersion` e
 `GetStatusEx` para dizer se o driver libera NvFBC para um processo comum. Nesta
-máquina: SDK `0x70`, `bIsCapturePossible` e `bCanCreateNow` verdadeiros.
+máquina: SDK `0x70`, `bIsCapturePossible` e `bCanCreateNow` verdadeiros. Só com `--ligar` ela chama
+`NvFBC_Enable`, que reinicia a placa.
 
 ## Fontes de referência da ABI
 

@@ -183,9 +183,14 @@ fn main() {
         None => println!("NvFBC_GetSDKVersion ausente."),
     }
 
-    match nvfbc.enable() {
-        Some(code) => println!("NvFBC_Enable(ENABLE) -> {code}"),
-        None => println!("NvFBC_Enable ausente."),
+    // Ligar reinicia a placa de vídeo: a tela pisca, e jogos e programas podem fechar.
+    if std::env::args().any(|argument| argument == "--ligar") {
+        match nvfbc.enable() {
+            Some(code) => println!("NvFBC_Enable(ENABLE) -> {code}"),
+            None => println!("NvFBC_Enable ausente."),
+        }
+    } else {
+        println!("NvFBC_Enable não foi chamado: --ligar o chama, e isso reinicia a placa de vídeo.");
     }
 
     match nvfbc.status() {

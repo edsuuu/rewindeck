@@ -3,6 +3,7 @@
 pub mod affinity;
 pub(crate) mod convert;
 mod dda;
+pub mod nvfbc_driver;
 mod nvfbc_keylase;
 mod nvfbc_keylase_abi;
 mod readback;

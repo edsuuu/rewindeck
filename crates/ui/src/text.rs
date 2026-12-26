@@ -62,6 +62,6 @@ pub fn method(method: Method) -> &'static str {
     match method {
         Method::Wgc => "Windows Graphics Capture",
         Method::Dda => "Desktop Duplication",
-        Method::NvFbc => "NVIDIA Framebuffer Capture",
+        Method::NvFbc => "NVIDIA NvFBC",
     }
 }

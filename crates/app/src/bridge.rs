@@ -6,7 +6,7 @@ use std::{
     fs, mem,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
@@ -25,7 +25,7 @@ use rewindeck_engine::{replay, session::Engine, sources::Frame};
 
 use crate::{
     library::{self, THUMBNAIL},
-    places::{Places, new_file, writable},
+    places::{GameFolder, Places, writable},
     settings::Settings,
 };
 
@@ -37,6 +37,8 @@ const THUMBNAIL_LIMIT: Duration = Duration::from_secs(3);
 /// Um minuto de insistência para religar o Replay logo que o Windows abre.
 const RESUME_TRIES: u32 = 30;
 const RESUME_EVERY: Duration = Duration::from_secs(2);
+/// De quanto em quanto tempo se confere se o monitor principal ainda é o mesmo.
+const LOOK_EVERY: Duration = Duration::from_millis(700);
 
 pub enum Command {
     Request(Request),
@@ -50,6 +52,10 @@ pub enum Command {
 }
 
 pub type NewPath = Box<dyn FnMut() -> PathBuf + Send>;
+/// O nome e o tamanho do monitor principal de agora.
+pub type Monitor = Box<dyn Fn() -> Option<(String, (u32, u32))> + Send>;
+/// O jogo que está na frente agora.
+pub type Game = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// Monta o motor com estes ajustes. O que ele tiver a avisar fora de hora vai pelo canal.
 pub type NewEngine = Box<dyn FnMut(&Config, NewPath, Sender<Command>) -> Result<Engine, Error> + Send>;
 
@@ -58,6 +64,8 @@ pub struct Setup {
     /// Os ajustes já lidos, porque a janela precisa deles para nascer, e o aviso se eles não abriram.
     pub settings: (Config, Option<Notice>),
     pub new_engine: NewEngine,
+    pub game: Game,
+    pub monitor: Monitor,
     /// Chamada quando o que está na tela mudou.
     pub wake: Box<dyn Fn() + Send>,
 }
@@ -80,7 +88,7 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn start(setup: Setup) -> Self {
-        let Setup { places, settings: (config, notice), new_engine, wake } = setup;
+        let Setup { places, settings: (config, notice), new_engine, game, monitor, wake } = setup;
         let settings = Settings::new(&places.settings);
         let (commands, received) = mpsc::channel();
         let update = Arc::new(Mutex::new(Update {
@@ -93,6 +101,12 @@ impl Bridge {
             settings,
             config,
             new_engine,
+            game,
+            monitor,
+            filmed: None,
+            seen: None,
+            looked: Instant::now(),
+            beside: Arc::default(),
             engine: None,
             stale: false,
             watching: false,
@@ -155,6 +169,14 @@ struct Worker {
     settings: Settings,
     config: Config,
     new_engine: NewEngine,
+    game: Game,
+    monitor: Monitor,
+    /// O monitor principal quando o motor nasceu, e o da última olhada.
+    filmed: Option<(String, (u32, u32))>,
+    seen: Option<(String, (u32, u32))>,
+    looked: Instant,
+    /// O vídeo que está sendo cortado: o corte nasce na mesma pasta.
+    beside: Arc<Mutex<Option<PathBuf>>>,
     engine: Option<Engine>,
     /// Um ajuste que só vale montando o motor de novo mudou depois que ele nasceu.
     stale: bool,
@@ -206,6 +228,7 @@ impl Worker {
                 Err(TryRecvError::Empty) => {}
             }
             self.step();
+            self.follow_monitor();
             self.publish();
         }
         self.close_engine();
@@ -227,6 +250,34 @@ impl Worker {
                 self.resuming = Some((left - 1, Instant::now() + RESUME_EVERY));
             }
             Err(error) => self.fail(&error),
+        }
+    }
+
+    /// O motor é preso a um monitor. Se o principal passou a ser outro, ele é montado de novo, e o que estava ligado continua.
+    fn follow_monitor(&mut self) {
+        if self.engine.is_none() || self.looked.elapsed() < LOOK_EVERY {
+            return;
+        }
+        self.looked = Instant::now();
+        // No meio da troca o Windows pode não ter nenhum, ou mostrar um que não fica.
+        let Some(now) = (self.monitor)() else { return };
+        let settled = self.seen.as_ref() == Some(&now);
+        self.seen = Some(now.clone());
+        let Some(before) = self.filmed.clone().filter(|before| settled && *before != now) else { return };
+        tracing::info!("monitor principal: de {before:?} para {now:?}");
+        // As janelas também mudam de lugar.
+        (self.wake)();
+        self.stale = true;
+        self.filmed = Some(now.clone());
+        if before.0 == now.0 {
+            // Um jogo em tela cheia troca a resolução ao entrar e sair, e a captura se ajusta. O tamanho novo vale no próximo motor.
+            return;
+        }
+        let recording = self.snapshot().recording.is_some();
+        self.close_engine();
+        self.resuming = self.config.replay_on.then(|| (RESUME_TRIES, Instant::now()));
+        if recording {
+            self.ask(Request::StartRecording);
         }
     }
 
@@ -282,7 +333,9 @@ impl Worker {
             // ponytail: o corte monta o motor inteiro para usar a thread de cópia dele, que cede a vez à gravação e é esperada na saída.
             Request::Trim { ref source, .. } => {
                 let (source, last) = (source.clone(), self.last_name());
+                *lock(&self.beside) = Some(source.clone());
                 self.ask(request);
+                *lock(&self.beside) = None;
                 // Corte recusado não chega a ganhar nome.
                 let named = self.last_name();
                 if named != last {
@@ -353,20 +406,26 @@ impl Worker {
         let mut engine = (self.new_engine)(&config, new_path, self.sender.clone())?;
         engine.handle(Request::Mic(config.audio.microphone))?;
         (self.engine, self.stale) = (Some(engine), false);
+        self.filmed = (self.monitor)();
         Ok(())
     }
 
     /// A pasta é conferida a cada arquivo: num replay de horas o pendrive pode sair no meio.
     fn new_path(&self) -> NewPath {
         let (places, config, sender, named) = (self.places.clone(), self.config.clone(), self.sender.clone(), self.named.clone());
+        let (game, beside) = (self.game.clone(), self.beside.clone());
         Box::new(move || {
             let (folder, chosen) = places.usable_videos(&config).unwrap_or_else(|_| (places.videos(&config), true));
             if !chosen {
                 // Quem recebe é esta mesma thread, e ela só sai depois do motor.
                 let _ = sender.send(Command::Tell(Notice::VideosFolderUnavailable));
             }
-            let path = new_file(&folder, "mp4");
-            named.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&path);
+            let place = match lock(&beside).take() {
+                Some(source) if chosen => GameFolder::of(&source, &folder),
+                _ => GameFolder::open(&folder, game().as_deref(), config.look.language),
+            };
+            let path = place.new_file();
+            lock(&named).clone_from(&path);
             path
         })
     }
@@ -432,7 +491,8 @@ impl Worker {
                 self.save();
                 // Ele cede a vez a cada janela protegida que aparece: diz isso uma vez só.
                 if *from == Method::NvFbc {
-                    if self.fell_back.contains(&notice) {
+                    // Desligado no driver, o aviso é outro, e diz o que fazer.
+                    if self.fell_back.contains(&Notice::NvFbcOff) || self.fell_back.contains(&notice) {
                         return;
                     }
                     self.fell_back.push(notice.clone());
@@ -448,8 +508,8 @@ impl Worker {
                     None => self.thumbnails.push((path.clone(), Instant::now())),
                 }
             }
-            Notice::EncoderFallback { .. } if self.fell_back.contains(&notice) => return,
-            Notice::EncoderFallback { .. } => self.fell_back.push(notice.clone()),
+            Notice::EncoderFallback { .. } | Notice::NvFbcOff if self.fell_back.contains(&notice) => return,
+            Notice::EncoderFallback { .. } | Notice::NvFbcOff => self.fell_back.push(notice.clone()),
             _ => {}
         }
         let mut update = self.update.lock().unwrap_or_else(PoisonError::into_inner);
@@ -566,6 +626,10 @@ fn built_from(config: &Config) -> Config {
 }
 
 /// Sem miniatura a galeria mostra um ícone. Não vale um aviso no meio do jogo.
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn keep_thumbnail(video: &Path, frame: &Frame, places: &Places) {
     let saved = library::picture(frame, THUMBNAIL).and_then(|image| library::save_png(&places.thumbnail(video), &image));
     saved.unwrap_or_else(|error| tracing::warn!("miniatura: {error}"));
@@ -601,6 +665,8 @@ mod tests {
         nap: Arc<AtomicBool>,
         /// Quantas vezes o motor nasceu.
         engines: Arc<AtomicU32>,
+        /// O nome do monitor principal.
+        monitor: Arc<Mutex<String>>,
         notices: Vec<Notice>,
     }
 
@@ -617,6 +683,8 @@ mod tests {
         fn open(folder: Arc<TempDir>) -> Self {
             let (hole, nap, engines) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
             let sleepy = nap.clone();
+            let monitor = Arc::new(Mutex::new(MONITOR.to_owned()));
+            let plugged = monitor.clone();
             let (mut new_engine, born) = (demo::new_engine((64, 48), hole.clone()), engines.clone());
             let bridge = Bridge::start(Setup {
                 settings: Settings::new(&Places::inside(folder.path()).settings).load(),
@@ -625,13 +693,15 @@ mod tests {
                     born.fetch_add(1, Ordering::SeqCst);
                     new_engine(config, new_path, sender)
                 }),
+                game: Arc::new(|| Some("Estrada: Infinita".into())),
+                monitor: Box::new(move || Some((lock(&plugged).clone(), (64, 48)))),
                 wake: Box::new(move || {
                     if sleepy.swap(false, Ordering::SeqCst) {
                         thread::sleep(Duration::from_millis(2_500));
                     }
                 }),
             });
-            Self { bridge, folder, hole, nap, engines, notices: Vec::new() }
+            Self { bridge, folder, hole, nap, engines, monitor, notices: Vec::new() }
         }
 
         fn ask(&self, request: Request) {
@@ -734,6 +804,8 @@ mod tests {
                 }
                 new_engine(config, new_path, sender)
             }),
+            game: Arc::new(|| None),
+            monitor: Box::new(|| None),
             wake: Box::new(|| ()),
         });
         let (since, mut notices) = (Instant::now(), Vec::new());
@@ -781,6 +853,7 @@ mod tests {
         let videos = desk.places().videos(&Config::default());
         let listed = library::list(&videos, &desk.places()).unwrap();
         assert_eq!(listed.len(), 3);
+        assert!(listed.iter().all(|video| video.game.as_deref() == Some("Estrada Infinita")), "{listed:?}");
         for path in [&replay, &recording, &trimmed] {
             let video = listed.iter().find(|video| video.path == *path).unwrap();
             assert!(video.state == rewindeck_ui::VideoState::Ready && video.thumbnail.is_some(), "{video:?}");
@@ -790,6 +863,26 @@ mod tests {
         let saved = desk.saved_config();
         assert!(saved.audio.microphone && saved.indicators.fps.is_some());
         assert_eq!(fs::read_dir(desk.places().temporary(&saved)).unwrap().count(), 0, "o replay não deixa sobra");
+    }
+
+    #[test]
+    fn another_main_monitor_gets_a_new_engine_and_nothing_is_turned_off() {
+        let mut desk = Desk::new(|_| ());
+        desk.ask(Request::ReplayOn);
+        desk.wait_for(&Notice::ReplayOn);
+        desk.ask(Request::StartRecording);
+        desk.wait_for(&Notice::RecordingStarted);
+        desk.wait_recording(SECOND);
+        *lock(&desk.monitor) = "OUTRO".into();
+        let first = desk.video();
+        desk.wait_for(&Notice::RecordingStarted);
+        desk.wait_for(&Notice::ReplayOn);
+        desk.wait_recording(SECOND);
+        desk.ask(Request::StopRecording);
+        let second = desk.video();
+        assert!(first != second && length(&first) >= 1.0 && length(&second) >= 1.0);
+        assert_eq!(desk.engines.load(Ordering::SeqCst), 2);
+        assert!(desk.saved_config().replay_on);
     }
 
     #[test]
@@ -865,7 +958,7 @@ mod tests {
         other.wait_for(&Notice::ReplayOn);
         other.wait_recording(3 * SECOND);
         let videos = other.places().videos(&Config::default());
-        let recording = fs::read_dir(&videos).unwrap().next().unwrap().unwrap().path();
+        let recording = fs::read_dir(videos.join("Estrada Infinita")).unwrap().next().unwrap().unwrap().path();
         // No Windows a trava não deixa copiar a gravação viva, então a do processo morto é escrita à parte.
         let dead = videos.join("Rewindeck 2026-01-01 00.00.00.mp4");
         interrupted(&dead);
@@ -904,7 +997,7 @@ mod tests {
         desk.wait_for(&Notice::VideosFolderUnavailable);
         desk.wait_recording(SECOND / 2);
         desk.ask(Request::StopRecording);
-        assert_eq!(desk.video().parent(), Some(desk.places().videos(&Config::default()).as_path()));
+        assert_eq!(desk.video().parent(), Some(desk.places().videos(&Config::default()).join("Estrada Infinita").as_path()));
     }
 
     /// Mudar a qualidade com o motor parado vale na gravação seguinte.

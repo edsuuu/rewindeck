@@ -2,13 +2,17 @@
 
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
 };
 
 use directories::{BaseDirs, UserDirs};
-use rewindeck_core::contract::{Config, Error};
+use rewindeck_core::{
+    contract::{Config, Error},
+    text::Language,
+};
 use rewindeck_engine::partial::free_names;
 
 const NAME: &str = "Rewindeck";
@@ -72,11 +76,22 @@ impl Places {
         }
     }
 
+    /// Separada pela pasta do vídeo: dois jogos podem ter arquivos de mesmo nome.
     pub fn thumbnail(&self, video: &Path) -> PathBuf {
-        let mut name = video.file_name().unwrap_or_default().to_owned();
-        name.push(".png");
-        self.local.join("miniaturas").join(name)
+        let folder = video.parent().and_then(Path::file_name).unwrap_or_default();
+        self.local.join("miniaturas").join(folder).join(thumbnail_name(video))
     }
+
+    /// Onde ela ficava até a versão 0.8, sem pasta.
+    pub fn old_thumbnail(&self, video: &Path) -> PathBuf {
+        self.local.join("miniaturas").join(thumbnail_name(video))
+    }
+}
+
+fn thumbnail_name(video: &Path) -> OsString {
+    let mut name = video.file_name().unwrap_or_default().to_owned();
+    name.push(".png");
+    name
 }
 
 /// Cria a pasta se preciso e escreve nela de verdade: permissão, disco cheio e pendrive tirado só aparecem assim.
@@ -87,9 +102,61 @@ pub fn writable(folder: &Path) -> io::Result<()> {
     fs::remove_file(probe)
 }
 
-/// `Rewindeck 2026-12-23 21.40.12.mp4`, numerado se já existe.
-pub fn new_file(folder: &Path, extension: &str) -> PathBuf {
-    let wanted = folder.join(format!("{NAME} {}.{extension}", now()));
+/// A pasta dos vídeos de um jogo, e o nome que eles levam.
+pub struct GameFolder {
+    path: PathBuf,
+    label: String,
+}
+
+impl GameFolder {
+    /// Dentro de `videos`. `None`: a pessoa não está num jogo. Se a pasta não puder nascer, vale a de vídeos.
+    pub fn open(videos: &Path, game: Option<&str>, language: Language) -> Self {
+        let desktop = match language {
+            Language::Portuguese => "Área de trabalho",
+            Language::English => "Desktop",
+        };
+        let label = game.map(file_name).filter(|label| !label.is_empty()).unwrap_or_else(|| desktop.into());
+        let path = videos.join(&label);
+        match fs::create_dir_all(&path) {
+            Ok(()) => Self { path, label },
+            Err(error) => {
+                tracing::warn!("a pasta do jogo não nasceu: {error}");
+                Self { path: videos.into(), label: NAME.into() }
+            }
+        }
+    }
+
+    /// A de um vídeo que já existe.
+    pub fn of(video: &Path, videos: &Path) -> Self {
+        let path = video.parent().unwrap_or(videos);
+        let label = path.file_name().filter(|_| path != videos).map(|name| name.to_string_lossy().into_owned());
+        Self { path: path.into(), label: label.unwrap_or_else(|| NAME.into()) }
+    }
+
+    /// `Jogo 2026-12-23 21.40.12.mp4`, numerado se já existe.
+    pub fn new_file(&self) -> PathBuf {
+        new_file(&self.path, &self.label)
+    }
+}
+
+/// O nome do jogo sem o que o Windows não aceita numa pasta. Vazio quando não sobra nada.
+fn file_name(game: &str) -> String {
+    let refused = |letter: char| letter.is_control() || "<>:\"/\\|?*™®©".contains(letter);
+    let clean: String = game.chars().map(|letter| if refused(letter) { ' ' } else { letter }).collect();
+    let short: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    let name = short.trim_matches(['.', ' ']);
+    if is_device(name) { format!("{name}_") } else { name.into() }
+}
+
+/// Nomes que o Windows guarda para aparelhos, com qualquer extensão.
+pub fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered = |prefix: &str| name.strip_prefix(prefix).is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit());
+    ["CON", "PRN", "AUX", "NUL"].contains(&name.as_str()) || numbered("COM") || numbered("LPT")
+}
+
+fn new_file(folder: &Path, label: &str) -> PathBuf {
+    let wanted = folder.join(format!("{label} {}.mp4", now()));
     let free = free_names(&wanted).next();
     free.unwrap_or(wanted)
 }
@@ -117,7 +184,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut names = Vec::new();
         for _ in 0..20 {
-            let path = new_file(folder.path(), "mp4");
+            let path = new_file(folder.path(), NAME);
             assert!(!path.exists());
             fs::write(&path, "um vídeo").unwrap();
             names.push(path.file_name().unwrap().to_str().unwrap().to_owned());
@@ -126,6 +193,27 @@ mod tests {
         assert!(first.starts_with("Rewindeck 20") && first.len() == "Rewindeck 2026-12-23 21.40.12.mp4".len(), "{first}");
         assert!(names.iter().any(|name| name.ends_with(" (2).mp4")), "vinte em menos de vinte segundos: {names:?}");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 20);
+    }
+
+    #[test]
+    fn a_game_has_its_folder_and_its_name_in_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let videos = folder.path();
+        let place = |game| GameFolder::open(videos, game, Language::Portuguese);
+        let path = place(Some("Arena: Infinite™ ")).new_file();
+        assert_eq!(path.parent(), Some(videos.join("Arena Infinite").as_path()));
+        assert!(path.file_name().unwrap().to_str().unwrap().starts_with("Arena Infinite 20"));
+        assert!(rewindeck_engine::partial::is_ours(&path, ".mp4"));
+        for (game, wanted) in
+            [(None, "Área de trabalho"), (Some("???"), "Área de trabalho"), (Some("con"), "con_"), (Some("..\\fora"), "fora")]
+        {
+            assert_eq!(place(game).path, videos.join(wanted), "{game:?}");
+        }
+        assert_eq!(GameFolder::of(&path, videos).label, "Arena Infinite");
+        assert_eq!(GameFolder::of(&videos.join("a.mp4"), videos).label, NAME);
+        // Um arquivo com o nome do jogo: o vídeo fica na pasta de sempre.
+        fs::write(videos.join("Ocupado"), "").unwrap();
+        assert_eq!(place(Some("Ocupado")).path, videos);
     }
 
     #[test]

@@ -18,6 +18,7 @@ use crate::{
     hotkey_entry::{self, HotkeyEntry},
     icons,
     kit::{Kit, State, Weight},
+    nvfbc_entry::NvFbcEntry,
     shell::Shell,
     theme::{self, bold},
 };
@@ -102,6 +103,7 @@ pub struct Screen {
     picking_resolution: bool,
     placing: Badge,
     hotkeys: HotkeyEntry,
+    nvfbc: NvFbcEntry,
     gallery: Gallery,
     draft: Draft,
     textures: Textures,
@@ -121,6 +123,7 @@ impl Default for Screen {
             picking_resolution: false,
             placing: Badge::Status,
             hotkeys: HotkeyEntry::default(),
+            nvfbc: NvFbcEntry::default(),
             gallery: Gallery::default(),
             draft: Draft::default(),
             textures: Textures::default(),
@@ -286,6 +289,8 @@ impl Screen {
         } else if self.picking_resolution {
             self.picking_resolution = false;
             self.focus = Some("resolution".into());
+        } else if self.nvfbc.cancel() {
+            self.focus = Some("nvfbc on".into());
         } else if self.gallery.cancel() {
             self.focus = Some("delete".into());
         } else if let Some(submenu) = self.submenu.take() {

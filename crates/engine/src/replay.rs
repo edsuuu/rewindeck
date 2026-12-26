@@ -16,7 +16,7 @@ use rewindeck_core::{
 use crate::{
     disk::OpenFile,
     mp4::{self, Pieces, Sample},
-    partial::{PARTIAL, Partial, remove},
+    partial::{self, PARTIAL, Partial, remove},
     recording::Start,
     sources::Output,
 };
@@ -184,9 +184,10 @@ pub fn clean(temporary: &Path, videos: &Path) {
             remove_folder(&path, &lock);
         }
     }
-    for entry in entries(videos) {
-        if named(&entry, "Rewindeck ", &format!(".mp4{PARTIAL}")) && unlocked(OpenOptions::new().write(true), &entry.path()).is_some() {
-            remove(&entry.path());
+    let ending = format!(".mp4{PARTIAL}");
+    for path in partial::folders(videos).iter().flat_map(|folder| entries(folder)).map(|entry| entry.path()) {
+        if partial::is_ours(&path, &ending) && unlocked(OpenOptions::new().write(true), &path).is_some() {
+            remove(&path);
         }
     }
 }

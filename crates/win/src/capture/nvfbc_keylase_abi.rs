@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 
 pub const TO_SYS: u32 = 0x1204;
+pub const DRIVER_FAILURE: i32 = -5;
 pub const PROTECTED_CONTENT: i32 = -4;
 pub const INVALIDATED_SESSION: i32 = -3;
 pub const NOWAIT: u32 = 0x1;

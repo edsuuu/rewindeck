@@ -105,13 +105,18 @@ fn system_font(_file: &str) -> Option<FontData> {
     None
 }
 
+/// Pixels por ponto de uma sobreposição deste tamanho, em pixels.
+pub fn scale(window: egui::Vec2) -> f32 {
+    (window.y / DESIGN.y).min(window.x / NARROWEST)
+}
+
 /// Escala da janela da sobreposição: pixels fixos para 1080 linhas, maiores ou menores conforme o monitor.
 pub fn fit(ctx: &Context) {
     let window = ctx.content_rect().size();
     if window.min_elem() <= 0.0 {
         return;
     }
-    let change = (window.y / DESIGN.y).min(window.x / NARROWEST);
+    let change = scale(window);
     if (change - 1.0).abs() > 0.001 {
         ctx.set_zoom_factor(ctx.zoom_factor() * change);
         ctx.request_discard("escala do monitor");

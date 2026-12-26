@@ -24,6 +24,44 @@ const NARROWEST: f32 = 230.0;
 /// Nome e detalhe, embaixo da imagem.
 const CAPTION: f32 = 56.0;
 const HEADER: f32 = 60.0;
+/// O nome do jogo, em cima dos vídeos dele.
+const HEADING: f32 = 40.0;
+
+/// Os vídeos de um jogo, do mais novo para o mais velho.
+struct Group<'a> {
+    game: Option<&'a str>,
+    files: Vec<&'a Video>,
+}
+
+impl<'a> Group<'a> {
+    /// Primeiro o jogo com o vídeo mais novo. Os soltos na pasta ficam no fim. `search` vale para o nome do vídeo e o do jogo.
+    fn sort(files: &'a [Video], search: &str) -> Vec<Self> {
+        let wanted = search.trim().to_lowercase();
+        let has = |text: &str| text.to_lowercase().contains(&wanted);
+        let mut groups: Vec<Self> = Vec::new();
+        for file in files.iter().filter(|file| has(&file.name()) || file.game.as_deref().is_some_and(has)) {
+            let game = file.game.as_deref();
+            match groups.iter_mut().find(|group| group.game == game) {
+                Some(group) => group.files.push(file),
+                None => groups.push(Self { game, files: vec![file] }),
+            }
+        }
+        groups.sort_by_key(|group| group.game.is_none());
+        groups
+    }
+
+    fn heading(&self, kit: &mut Kit, rect: Rect) {
+        let name = self.game.unwrap_or(kit.t("Sem jogo", "No game"));
+        let count = match self.files.len() {
+            1 => kit.t("1 vídeo", "1 video").to_owned(),
+            count => format!("{count} {}", kit.t("vídeos", "videos")),
+        };
+        let line = Rect::from_min_size(rect.min, vec2(rect.width(), 26.0));
+        kit.elided(line.with_max_x(line.right() - 100.0), Align2::LEFT_CENTER, name, bold(18.0), theme::TEXT, 1);
+        kit.say(line.with_max_x(line.right() - 100.0), name);
+        kit.text(line.with_min_x(line.right() - 100.0), Align2::RIGHT_CENTER, &count, regular(14.0), theme::MUTED);
+    }
+}
 
 #[derive(Debug)]
 enum Asking {
@@ -122,11 +160,13 @@ impl Gallery {
             }
             Library::Ready(videos) => videos.to_vec(),
         };
-        let wanted = self.search.trim().to_lowercase();
-        let shown: Vec<&Video> = files.iter().filter(|file| file.name().to_lowercase().contains(&wanted)).collect();
-        if shown.is_empty() {
+        let groups = Group::sort(&files, &self.search);
+        if groups.is_empty() {
             return Self::nothing(kit, rows, files.is_empty());
         }
+        // Sem jogo nenhum, um título só diria o óbvio.
+        let titled = groups.iter().any(|group| group.game.is_some());
+        let heading = if titled { HEADING } else { 0.0 };
 
         let columns = ((rows.width() + GAP) / (NARROWEST + GAP)).floor().max(1.0);
         // Folga à direita para a barra de rolagem.
@@ -134,25 +174,33 @@ impl Gallery {
         let picture = vec2(width, (width * 9.0 / 16.0).round());
         let pitch = picture.y + CAPTION + GAP;
         let columns = columns as usize;
-        let lines = shown.len().div_ceil(columns);
+        let height = |group: &Group| heading + pitch * group.files.len().div_ceil(columns) as f32;
         let mut clicked = None;
         let mut ui = kit.ui.new_child(UiBuilder::new().max_rect(rows).id_salt("grid"));
         ui.shrink_clip_rect(rows);
         ScrollArea::vertical().auto_shrink(false).scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded).show_viewport(
             &mut ui,
             |ui, viewport| {
-                ui.set_height(pitch * lines as f32 - GAP);
+                ui.set_height(groups.iter().map(height).sum::<f32>() - GAP);
                 // Uma linha a mais de cada lado, para o Tab ter para onde ir.
-                let first = ((viewport.min.y / pitch) as usize).saturating_sub(1);
-                let last = ((viewport.max.y / pitch) as usize + 2).min(lines);
+                let near = (viewport.min.y - 2.0 * pitch)..(viewport.max.y + pitch);
                 let corner = ui.max_rect().min;
-                for (index, file) in shown.iter().enumerate().take(last * columns).skip(first * columns) {
-                    let (column, line) = ((index % columns) as f32, (index / columns) as f32);
-                    let corner = corner + vec2((width + GAP) * column, pitch * line);
-                    let mut kit = kit.over(ui);
-                    if self.card(&mut kit, Rect::from_min_size(corner, vec2(width, picture.y + CAPTION)), index, file) {
-                        clicked = Some(file.path.clone());
+                let (mut top, mut index) = (0.0, 0);
+                for group in &groups {
+                    if titled && near.contains(&top) {
+                        group.heading(&mut kit.over(ui), Rect::from_min_size(corner + vec2(0.0, top), vec2(rows.width() - 14.0, HEADING)));
                     }
+                    for (slot, file) in group.files.iter().enumerate() {
+                        let place = vec2((width + GAP) * (slot % columns) as f32, top + heading + pitch * (slot / columns) as f32);
+                        if near.contains(&place.y) {
+                            let rect = Rect::from_min_size(corner + place, vec2(width, picture.y + CAPTION));
+                            if self.card(&mut kit.over(ui), rect, index, file) {
+                                clicked = Some(file.path.clone());
+                            }
+                        }
+                        index += 1;
+                    }
+                    top += height(group);
                 }
             },
         );
@@ -234,7 +282,7 @@ impl Gallery {
         }
         let label =
             |y: f32, height: f32| Rect::from_min_size(pos2(rect.left() + 10.0, picture.bottom() + y), vec2(rect.width() - 20.0, height));
-        kit.elided(label(7.0, 20.0), Align2::LEFT_CENTER, &name, bold(14.0), theme::TEXT, 1);
+        kit.elided(label(7.0, 20.0), Align2::LEFT_CENTER, &file.title(), bold(14.0), theme::TEXT, 1);
         kit.paint(label(29.0, 18.0), Align2::LEFT_CENTER, &detail, regular(12.0), ink);
         kit.ring(&response);
         response.on_hover_text(name).clicked()

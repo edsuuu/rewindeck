@@ -115,9 +115,11 @@ Foundation, WASAPI e ETW. Fora o `driver`, todo o `unsafe` do projeto mora aqui.
 | `assemble.rs` | Fábricas para o motor: `screen()` (monta o `Switcher`), `encoder()` (NVENC/MF com `Notice` de fallback), `sound_encoder()` (AAC/PCM). |
 | `device.rs` | Enumera placas/monitores; `find()`, `is_nvidia()`, `create_device()`. |
 | `clock.rs` | `SystemClock` sobre QPC; impl `Clock`. |
-| `window.rs` | Janelas do app: tira da captura, sem borda, sem roubar foco, sem lampejo branco ao abrir. As pequenas, escondidas, ficam também com `cloak`: sem isso o Windows pode deixar um retângulo branco na tela. A pintura da moldura é engolida: numa janela com região, o Windows desenha a barra de título antiga por conta própria. |
+| `window.rs` | Janelas do app: tira da captura, sem borda, sem roubar foco, sem lampejo branco ao abrir. As pequenas, escondidas, ficam também com `cloak`: sem isso o Windows pode deixar um retângulo branco na tela. A pintura da moldura é engolida: numa janela com região, o Windows desenha a barra de título antiga por conta própria. Nenhuma passa do tamanho que a placa desenha: numa troca de monitor com outra escala, a janela pedia mais de 8192 pontos e o programa parava de responder. |
+| `game.rs` | `GameWatch`: o nome do jogo aberto, pela loja de onde ele veio ou por encher a tela. É a pasta em que o vídeo fica. |
+| `startup.rs`, `elevation.rs` | `LogonTask`: a tarefa do Agendador que abre o programa como administrador, no começo da sessão ou pelo ícone, sem perguntar. Criá-la exige administrador uma vez, na instalação. |
 | `player.rs` | `SystemPlayer` via IMFMediaEngine (galeria). |
-| `export/` | `Export`: exporta um trecho exato, com ou sem som, original ou 9:16. `Decoder` → `Framing` (com `Layout` e `Scaler`) → codificador → `Rewrite`. |
+| `export/` | `Export`: exporta um trecho exato, com ou sem som, original ou 9:16. `Decoder` → `Framing` (com `Layout` e `Scaler`) → codificador → `Rewrite`. `Filmstrip` tira as miniaturas da faixa do editor. |
 | `audio.rs` | Captura WASAPI (sistema ou mic), 48 kHz estéreo; impl `AudioSource`. |
 | `blink.rs` | Diagnóstico de sincronia A/V (pisca + bipe no mesmo instante). |
 | `fps.rs` | `PresentCounter` via ETW (quadros apresentados), sem injetar no jogo. |
@@ -125,6 +127,7 @@ Foundation, WASAPI e ETW. Fora o `driver`, todo o `unsafe` do projeto mora aqui.
 | `capture/wgc.rs` | Windows Graphics Capture; impl `CaptureMethod`. |
 | `capture/dda.rs` | Desktop Duplication; trata abertura preta e conteúdo protegido. |
 | `capture/nvfbc_keylase.rs` | Backend NvFBC ativo (ver `nvfbc.md`). |
+| `capture/nvfbc_driver.rs` | `NvFbcDriver`: diz se o driver deixa usar o NvFBC, e o liga a pedido da pessoa. |
 | `capture/nvfbc_keylase_abi.rs` | ABI x64 do Capture SDK 5.0 (structs, vtable, códigos). |
 | `capture/convert.rs` | `Converter` BGRA→NV12 na GPU (ID3D11VideoProcessor, BT.709 faixa limitada). |
 | `capture/readback.rs` | `Reader`: textura→memória; `Converted` (NV12 que fica na GPU); `save_png`. |
@@ -195,10 +198,16 @@ globais, indicadores e um modo demonstração (`demo.rs`) que roda em qualquer S
 - `bridge.rs` — **o coração:** uma thread dona do motor e dos ajustes. A UI manda
   `Command` (Request/Toggle/Watch/Tell/Quit) por canal; recebe um `Update`
   (snapshot + avisos + backdrop + fps) por `Arc<Mutex>`. O motor só existe
-  enquanto há trabalho (instanciado sob demanda, descartado ocioso).
+  enquanto há trabalho (instanciado sob demanda, descartado ocioso). Se o monitor principal
+  passa a ser outro, o motor é refeito nele: o Replay volta sozinho, e a gravação em curso
+  termina e continua em outro arquivo.
 - `system.rs` — monta o motor real no Windows via `rewindeck_win::assemble`.
 - `desk.rs` — a janela do programa, numa *viewport* à parte. O ícone e a bandeja abrem
   esta; Alt+Z abre a sobreposição.
+- `startup.rs` — `AdminStartup`: começar com o Windows, e entregar o clique no ícone à
+  tarefa que abre como administrador. `Errand` são os recados do instalador.
+- `rescue.rs` — `Rescue`: se a placa é reiniciada, ou a janela para, abre o programa de novo.
+- `filmstrip.rs` — lê as miniaturas do editor numa thread.
 - `clips.rs` — faz um clipe por vez numa thread, com andamento e cancelamento.
 - `driver.rs` — liga o `DriverCenter` à aba do driver.
 - `overlay.rs` — as janelas `eframe` (sobreposição + 4 janelinhas sempre-no-topo);

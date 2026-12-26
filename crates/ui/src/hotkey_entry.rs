@@ -12,7 +12,6 @@ use crate::{kit::Kit, text};
 enum Problem {
     /// A combinação já é desta ação.
     Repeated(Combo, Action),
-    NeedsModifier,
     Unsupported,
 }
 
@@ -76,10 +75,6 @@ impl HotkeyEntry {
             self.problem = Some(Problem::Unsupported);
             return;
         };
-        if !(combo.control || combo.alt || is_function(&combo.key)) {
-            self.problem = Some(Problem::NeedsModifier);
-            return;
-        }
         let owner = hotkeys.iter().find(|(owner, used)| **owner != action && **used == combo);
         if let Some((&owner, _)) = owner {
             self.problem = Some(Problem::Repeated(combo, owner));
@@ -102,16 +97,11 @@ impl HotkeyEntry {
                 };
                 (true, message)
             }
-            Some(Problem::NeedsModifier) => {
-                let message =
-                    kit.t("Junte Ctrl ou Alt. Sozinha, só uma tecla de F1 a F12.", "Add Ctrl or Alt. Only F1 to F12 work on their own.");
-                (true, message.into())
-            }
             Some(Problem::Unsupported) => (true, kit.t("Esta tecla não pode ser atalho.", "This key can't be a shortcut.").into()),
             None if self.is_waiting() => {
                 let message = kit.t(
-                    "Aperte a combinação nova. Esc desiste e Backspace deixa sem tecla.",
-                    "Press the new combination. Esc gives up and Backspace clears it.",
+                    "Aperte uma tecla ou combinação. Esc desiste e Backspace deixa sem tecla.",
+                    "Press a key or combination. Esc gives up and Backspace clears it.",
                 );
                 (false, message.into())
             }
@@ -119,12 +109,18 @@ impl HotkeyEntry {
         }
     }
 
-    /// Aviso de que outro programa ficou com algum destes atalhos.
-    pub fn taken_warning(&self, kit: &Kit, hotkeys: &Hotkeys) -> Option<&'static str> {
-        hotkeys.values().any(|combo| self.is_taken(combo)).then(|| {
-            kit.t(
+    /// Outro programa ficou com algum destes atalhos, ou um deles tira uma tecla de escrever dos outros programas.
+    pub fn warning(&self, kit: &Kit, hotkeys: &Hotkeys) -> Option<&'static str> {
+        if hotkeys.values().any(|combo| self.is_taken(combo)) {
+            return Some(kit.t(
                 "Em uso: outro programa pegou a tecla primeiro. Se for o NVIDIA App, mude lá ou aqui.",
                 "In use: another program took the shortcut first. If it's NVIDIA App, change it there or here.",
+            ));
+        }
+        hotkeys.values().any(writes).then(|| {
+            kit.t(
+                "Uma letra, um número ou o espaço sozinho deixa de funcionar nos jogos e no chat.",
+                "A letter, a number or the space bar on its own stops working in games and chat.",
             )
         })
     }
@@ -161,6 +157,12 @@ pub(crate) fn describe(kit: &Kit, action: Action) -> &'static str {
     }
 }
 
+/// Tecla de escrever, sem nada que a separe do texto.
+fn writes(combo: &Combo) -> bool {
+    let typed = combo.key == "Space" || combo.key.starts_with("Key") || combo.key.starts_with("Digit");
+    typed && !combo.control && !combo.alt
+}
+
 fn is_function(code: &str) -> bool {
     code.strip_prefix('F').is_some_and(|number| number.parse::<u8>().is_ok())
 }
@@ -175,7 +177,9 @@ fn key_code(key: Key) -> Option<String> {
     let name = key.name();
     let code = match key {
         Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => format!("Arrow{name}"),
-        Key::Insert | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::Delete | Key::Space => name.to_owned(),
+        Key::Insert | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::Delete | Key::Space | Key::Pause | Key::ScrollLock => {
+            name.to_owned()
+        }
         _ if name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() => format!("Key{name}"),
         _ if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => format!("Digit{name}"),
         _ if is_function(name) => name.to_owned(),

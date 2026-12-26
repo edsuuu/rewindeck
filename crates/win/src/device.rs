@@ -4,7 +4,7 @@ use rewindeck_core::contract::Error;
 use windows::{
     Wdk::System::SystemServices::RtlGetVersion,
     Win32::{
-        Foundation::HMODULE,
+        Foundation::{HMODULE, POINT},
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
             Direct3D11::{
@@ -12,7 +12,7 @@ use windows::{
                 ID3D11Multithread,
             },
             Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIOutput1},
-            Gdi::HMONITOR,
+            Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFOEXW, MonitorFromPoint},
         },
         System::{
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
@@ -101,6 +101,17 @@ pub(crate) fn is_nvidia(device: &ID3D11Device) -> bool {
     // SAFETY: chamadas COM sobre objetos vivos.
     let vendor = || unsafe { Ok::<_, windows::core::Error>(device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.VendorId) };
     vendor().is_ok_and(|vendor| vendor == NVIDIA)
+}
+
+/// O nome e o tamanho do monitor principal de agora, sem abrir a placa: serve para perguntar a cada segundo.
+pub fn primary() -> Option<(String, (u32, u32))> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: a saída é local e tem o tamanho declarado, que é o da estrutura com o nome.
+    let read = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), (&raw mut info).cast()) };
+    let area = info.monitorInfo.rcMonitor;
+    let size = ((area.right - area.left) as u32, (area.bottom - area.top) as u32);
+    read.as_bool().then(|| (text(&info.szDevice).trim_start_matches(r"\\.\").to_owned(), size))
 }
 
 /// O monitor com este nome, ou o principal, e a placa que o desenha. Lista tudo de novo a cada chamada:

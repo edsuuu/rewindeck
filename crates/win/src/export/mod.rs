@@ -6,6 +6,7 @@
 //! ```
 
 mod decoder;
+pub mod filmstrip;
 mod footage;
 mod framing;
 mod layout;
@@ -64,15 +65,19 @@ impl Export {
         let path = if excerpt.starts_on_key() && !layout.crops(excerpt.size()) {
             excerpt.copy(&self.wanted, &mut step)?
         } else {
-            // SAFETY: sem ponteiros. Falha se a thread já escolheu outro modelo de COM, que também serve. Não é desfeito, como em
-            // `crate::start`: o Media Foundation continua com threads dele depois daqui.
-            if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
-                tracing::debug!("COM: {error}");
-            }
+            start_com();
             Transcoder::new(&excerpt, layout).run(&self.wanted, &mut step)?
         };
         progress(1.0);
         Ok(path)
+    }
+}
+
+fn start_com() {
+    // SAFETY: sem ponteiros. Falha se a thread já escolheu outro modelo de COM, que também serve. Não é desfeito, como em
+    // `crate::start`: o Media Foundation continua com threads dele depois daqui.
+    if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        tracing::debug!("COM: {error}");
     }
 }
 

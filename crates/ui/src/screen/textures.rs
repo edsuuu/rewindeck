@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc};
 
-use egui::{Color32, ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use egui::{Color32, ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2};
 use rewindeck_core::{black::PROBE_SIZE, contract::Probe};
 
 use crate::{scene, shell::Video};
@@ -11,6 +11,8 @@ pub(crate) struct Textures {
     thumbnails: HashMap<PathBuf, (Arc<ColorImage>, TextureHandle)>,
     probes: Option<(Arc<[Probe; 2]>, [TextureHandle; 2])>,
     video: Option<(Arc<ColorImage>, TextureHandle)>,
+    /// Os quadros da faixa de corte.
+    strip: Vec<Option<(Arc<ColorImage>, TextureHandle)>>,
     preview: Option<TextureHandle>,
 }
 
@@ -38,6 +40,22 @@ impl Textures {
     pub fn forget_gallery(&mut self) {
         self.thumbnails.clear();
         self.video = None;
+        self.strip.clear();
+    }
+
+    pub fn strip(&mut self, ctx: &Context, frames: Vec<Option<Arc<ColorImage>>>) -> Vec<Option<(TextureId, Vec2)>> {
+        self.strip.resize_with(frames.len(), || None);
+        for (known, frame) in self.strip.iter_mut().zip(frames) {
+            let same = match (&*known, &frame) {
+                (Some((known, _)), Some(frame)) => Arc::ptr_eq(known, frame),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                *known = frame.map(|frame| (frame.clone(), ctx.load_texture("strip", frame, TextureOptions::LINEAR)));
+            }
+        }
+        self.strip.iter().map(|known| known.as_ref().map(|(_, texture)| (texture.id(), texture.resolution_vec2()))).collect()
     }
 
     pub fn video(&mut self, ctx: &Context, frame: Option<Arc<ColorImage>>) -> Option<TextureId> {

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use rewindeck_core::{
     black::{Limits, PROBE_SIZE},
-    contract::{CaptureConfig, Error, Method, Probe, Tick},
+    contract::{CaptureConfig, Error, Method, NvFbcState, Probe, Tick},
     pacing,
 };
 use rewindeck_engine::{
@@ -29,6 +29,8 @@ pub struct Moment {
     /// A captura não entrega nada novo.
     pub silent: bool,
     pub fails: bool,
+    /// O driver responde que o NvFBC está desligado.
+    pub off: bool,
     /// Recebe a imagem, mas não consegue entregar.
     pub broken: bool,
     /// A tela não muda.
@@ -59,6 +61,9 @@ impl CaptureMethod for SimMethod {
     fn poll(&mut self, until: Tick) -> Result<bool, Error> {
         self.now = until;
         let moment = (self.script)(until);
+        if moment.off {
+            return Err(Error::NvFbcOff);
+        }
         if moment.fails {
             return Err(Error::Capture("falha simulada".into()));
         }
@@ -117,7 +122,7 @@ pub fn setup(wgc: Script, dda: Script) -> (Setup, Arc<Mutex<Log>>) {
         wgc: open(Method::Wgc, wgc, &log),
         dda: open(Method::Dda, dda, &log),
         nvfbc: None,
-        nvfbc_blocked: Box::new(|| false),
+        nvfbc_state: Box::new(|| NvFbcState::Ready),
         protected_windows: Box::new(Vec::new),
     };
     (setup, log)

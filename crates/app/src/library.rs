@@ -9,10 +9,16 @@ use std::{
 
 use eframe::egui::{Color32, ColorImage};
 use rewindeck_core::contract::Error;
-use rewindeck_engine::{capture::inner_area, mp4, recording, sources::Frame};
+use rewindeck_engine::{
+    capture::inner_area,
+    mp4,
+    partial::{folders, is_ours},
+    recording,
+    sources::Frame,
+};
 use rewindeck_ui::{Video, VideoState};
 
-use crate::places::Places;
+use crate::places::{Places, is_device};
 
 pub const THUMBNAIL: (u32, u32) = (320, 180);
 /// A medida das miniaturas até a versão 0.5. Elas continuam valendo.
@@ -21,13 +27,27 @@ const OLD_THUMBNAIL: (u32, u32) = (160, 90);
 /// Manda um arquivo para a lixeira.
 pub type Trash = fn(&Path) -> Result<(), String>;
 
-/// Os vídeos, do mais novo para o mais velho.
+/// Os vídeos da pasta e das pastas dos jogos, do mais novo para o mais velho.
 pub fn list(folder: &Path, places: &Places) -> io::Result<Vec<Video>> {
     scan(folder, "mp4", |path, bytes| {
         let (state, length) = examine(&path);
-        let thumbnail = load_thumbnail(&places.thumbnail(&path)).ok().map(Arc::new);
-        Video { path, length, bytes, state, thumbnail }
+        let game = path.parent().filter(|parent| *parent != folder).and_then(Path::file_name);
+        let game = game.map(|game| game.to_string_lossy().into_owned());
+        let place = places.thumbnail(&path);
+        if game.is_none() && !place.exists() {
+            adopt(&places.old_thumbnail(&path), &place);
+        }
+        let thumbnail = load_thumbnail(&place).ok().map(Arc::new);
+        Video { path, game, length, bytes, state, thumbnail }
     })
+}
+
+/// Leva uma miniatura da versão 0.8 para o lugar de agora. Sem ela, a galeria mostra um ícone.
+fn adopt(old: &Path, place: &Path) {
+    if old.exists() {
+        let _ = place.parent().map(fs::create_dir_all);
+        let _ = fs::rename(old, place);
+    }
 }
 
 fn scan(folder: &Path, wanted: &str, read: impl Fn(PathBuf, u64) -> Video) -> io::Result<Vec<Video>> {
@@ -36,9 +56,11 @@ fn scan(folder: &Path, wanted: &str, read: impl Fn(PathBuf, u64) -> Video) -> io
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
+    let entries = entries.collect::<io::Result<Vec<_>>>()?;
+    // Uma pasta de jogo que não abre não esconde os vídeos das outras.
+    let games = folders(folder).into_iter().skip(1).filter_map(|game| fs::read_dir(game).ok()).flatten().flatten();
     let mut videos = Vec::new();
-    for entry in entries {
-        let entry = entry?;
+    for entry in entries.into_iter().chain(games) {
         let path = entry.path();
         let is_wanted = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(wanted));
         // Quem apagou o arquivo no meio da leitura não estraga a lista dos outros.
@@ -68,13 +90,9 @@ fn examine(path: &Path) -> (VideoState, Option<i64>) {
 
 /// Termina o que um processo morto deixou pela metade. Só os nossos nomes, e só com a trava: gravação de outro processo não é tocada.
 pub fn repair(folder: &Path) {
-    let Ok(entries) = fs::read_dir(folder) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_str().is_some_and(|name| name.starts_with("Rewindeck ") && name.ends_with(".mp4")) {
-            continue;
-        }
-        match recording::repair(&entry.path()) {
+    let files = folders(folder).into_iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
+    for path in files.map(|entry| entry.path()).filter(|path| is_ours(path, ".mp4")) {
+        match recording::repair(&path) {
             Ok(true) => tracing::info!("gravação interrompida consertada"),
             Ok(false) | Err(Error::InUse) => {}
             Err(error) => tracing::warn!("consertar uma gravação interrompida: {error}"),
@@ -82,10 +100,17 @@ pub fn repair(folder: &Path) {
     }
 }
 
-/// Só um vídeo ou uma captura que está solta na pasta de vídeos. O caminho vem da tela, mas é aqui que se mexe nele.
+/// Só um vídeo ou uma captura da pasta de vídeos ou da pasta de um jogo, um nível dentro dela. O caminho vem da tela, mas é aqui que se mexe nele.
 fn ours(file: &Path, folder: &Path) -> Result<(), String> {
     let known = file.extension().is_some_and(|extension| ["mp4", "png"].iter().any(|known| extension.eq_ignore_ascii_case(known)));
-    let inside = file.parent() == Some(folder) && fs::symlink_metadata(file).is_ok_and(|metadata| metadata.is_file());
+    // Sem nome é `..`, que levaria para fora. Atalho para outra pasta também não é uma das nossas.
+    let is_game = |parent: &Path| {
+        parent.parent() == Some(folder)
+            && parent.file_name().is_some()
+            && fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir())
+    };
+    let placed = file.parent().is_some_and(|parent| parent == folder || is_game(parent));
+    let inside = placed && fs::symlink_metadata(file).is_ok_and(|metadata| metadata.is_file());
     if known && inside { Ok(()) } else { Err("Este arquivo não está na pasta de vídeos.".into()) }
 }
 
@@ -99,10 +124,7 @@ pub fn rename(file: &Path, name: &str, folder: &Path, places: &Places) -> Result
     if name.contains(|letter: char| letter.is_control() || "<>:\"/\\|?*".contains(letter)) {
         return Err("O Windows não aceita estes sinais num nome: < > : \" / \\ | ? *".into());
     }
-    // Nomes que o Windows guarda para aparelhos, com qualquer extensão.
-    let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let numbered = |prefix: &str| device.strip_prefix(prefix).is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit());
-    if ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str()) || numbered("COM") || numbered("LPT") {
+    if is_device(name) {
         return Err("O Windows guarda este nome para ele. Escolha outro.".into());
     }
     let mut full = std::ffi::OsString::from(name);
@@ -110,7 +132,7 @@ pub fn rename(file: &Path, name: &str, folder: &Path, places: &Places) -> Result
         full.push(".");
         full.push(extension);
     }
-    let renamed = folder.join(full);
+    let renamed = file.with_file_name(full);
     // Só trocar maiúsculas dá no mesmo arquivo, e pode.
     let same = renamed.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase();
     if !same && fs::symlink_metadata(&renamed).is_ok() {
@@ -301,11 +323,33 @@ mod tests {
     }
 
     #[test]
+    fn the_list_knows_the_game_of_each_video_and_keeps_the_old_thumbnails() {
+        let folder = tempfile::tempdir().unwrap();
+        let places = Places::inside(folder.path());
+        let videos = folder.path().join("videos");
+        let (loose, game) = (videos.join("clipe.mp4"), videos.join("Jogo/clipe.mp4"));
+        fs::create_dir_all(videos.join("Jogo/fundo")).unwrap();
+        for path in [&loose, &game, &videos.join("Jogo/fundo/c.mp4")] {
+            fs::write(path, "vídeo").unwrap();
+        }
+        save_png(&places.old_thumbnail(&loose), &ColorImage::filled([320, 180], Color32::RED)).unwrap();
+        for _ in 0..2 {
+            let listed = list(&videos, &places).unwrap();
+            assert_eq!(listed.len(), 2);
+            let find = |path: &Path| listed.iter().find(|video| video.path == path).unwrap();
+            assert!(find(&loose).game.is_none() && find(&loose).thumbnail.is_some());
+            assert!(find(&game).game.as_deref() == Some("Jogo") && find(&game).thumbnail.is_none(), "a miniatura é do outro");
+        }
+        let renamed = rename(&game, "jogada", &videos, &places).unwrap();
+        assert_eq!(renamed, videos.join("Jogo/jogada.mp4"), "não sai da pasta do jogo");
+    }
+
+    #[test]
     fn only_a_video_of_the_folder_can_be_deleted() {
         let folder = tempfile::tempdir().unwrap();
         let places = Places::inside(folder.path());
         let videos = folder.path().join("videos");
-        let deeper = videos.join("sub");
+        let deeper = videos.join("sub/mais");
         fs::create_dir_all(&deeper).unwrap();
         fs::create_dir(videos.join("pasta.mp4")).unwrap();
         let outside = folder.path().join("fora.mp4");
@@ -318,7 +362,8 @@ mod tests {
             videos.join("../fora.mp4"),
             videos.join("texto.txt"),
             videos.join("pasta.mp4"),
-            videos.join("sub/b.mp4"),
+            videos.join("sub/mais/b.mp4"),
+            videos.join("sub/../../fora.mp4"),
             videos.join("não existe.mp4"),
             videos.clone(),
         ];
@@ -330,6 +375,10 @@ mod tests {
         save_png(&places.thumbnail(&videos.join("a.mp4")), &ColorImage::filled([160, 90], Color32::RED)).unwrap();
         delete(&videos.join("a.mp4"), &videos, &places, trash).unwrap();
         assert!(!videos.join("a.mp4").exists() && !places.thumbnail(&videos.join("a.mp4")).exists());
+        let game = videos.join("sub/jogo.mp4");
+        fs::write(&game, "conteúdo").unwrap();
+        delete(&game, &videos, &places, trash).unwrap();
+        assert!(!game.exists());
 
         fs::write(videos.join("c.mp4"), "conteúdo").unwrap();
         assert_eq!(delete(&videos.join("c.mp4"), &videos, &places, |_| Err("sem lixeira".into())), Err("sem lixeira".into()));

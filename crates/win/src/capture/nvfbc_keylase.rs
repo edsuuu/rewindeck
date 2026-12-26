@@ -1,6 +1,6 @@
 //! NvFBCToSys v3, com os dados de habilitação publicados pelo wrapper keylase.
 //! Não modifica arquivos do driver. Fonte: keylase/nvidia-patch/win/nvfbcwrp/nvfbcwrp_main.cpp.
-use super::{nvfbc_keylase_abi::*, readback::Reader};
+use super::{nvfbc_driver::Library, nvfbc_keylase_abi::*, readback::Reader};
 use crate::{
     capture_error,
     clock::SystemClock,
@@ -13,28 +13,17 @@ use rewindeck_core::{
 use rewindeck_engine::{capture::CaptureMethod, sources::Frame};
 use std::{ffi::c_void, mem, ptr::NonNull, sync::Arc};
 use windows::{
-    Win32::{
-        Foundation::{FreeLibrary, HMODULE},
-        Graphics::{
-            Direct3D9::{D3D_SDK_VERSION, D3DADAPTER_IDENTIFIER9, Direct3DCreate9},
-            Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D},
-            Dwm::DwmFlush,
-            Gdi::{RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow},
-        },
-        System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+    Win32::Graphics::{
+        Direct3D9::{D3D_SDK_VERSION, D3DADAPTER_IDENTIFIER9, Direct3DCreate9},
+        Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D},
+        Dwm::DwmFlush,
+        Gdi::{RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow},
     },
-    core::{s, w},
+    core::s,
 };
 
 const GEFORCE_DATA: [u32; 4] = [0xAEF5_7AC5, 0x401D_1A39, 0x1B85_6BBE, 0x9ED0_CEBA];
 
-struct Library(HMODULE);
-impl Drop for Library {
-    fn drop(&mut self) {
-        // SAFETY: referência de LoadLibraryExW; o objeto já foi liberado.
-        let _ = unsafe { FreeLibrary(self.0) };
-    }
-}
 struct Session {
     object: NonNull<Object>,
     _library: Library,
@@ -115,14 +104,10 @@ impl NvFbc {
             return Err(Error::Capture("NvFBC requer monitor conectado à GPU NVIDIA".into()));
         }
         let adapter_index = ordinal(monitor)?;
-        // SAFETY: nome fixo, busca restrita à pasta do sistema.
-        let library = Library(
-            unsafe { LoadLibraryExW(w!("NvFBC64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(capture_error("NvFBC64.dll"))?,
-        );
+        let library = Library::load()?;
+        let create = library.symbol(s!("NvFBC_CreateEx")).ok_or_else(|| Error::Capture("NvFBC_CreateEx ausente".into()))?;
         // SAFETY: assinatura NvFBC_CreateEx do SDK Windows. Library mantém o endereço válido.
-        let create: Create = unsafe {
-            mem::transmute(GetProcAddress(library.0, s!("NvFBC_CreateEx")).ok_or_else(|| Error::Capture("NvFBC_CreateEx ausente".into()))?)
-        };
+        let create: Create = unsafe { mem::transmute(create) };
         let mut private = GEFORCE_DATA;
         // SAFETY: struct C de escalares/ponteiros; reservados devem ser zero.
         let mut params: CreateParams = unsafe { mem::zeroed() };
@@ -132,7 +117,12 @@ impl NvFbc {
         params.private_data = private.as_mut_ptr().cast();
         params.private_size = size_of_val(&private) as u32;
         // SAFETY: struct exata e dados privados vivos durante a chamada.
-        check("NvFBC_CreateEx", unsafe { create(&mut params) }, 0)?;
+        let code = unsafe { create(&mut params) };
+        if code == DRIVER_FAILURE {
+            // É a resposta de um driver com o NvFBC desligado, como fica o recém-instalado.
+            return Err(Error::NvFbcOff);
+        }
+        check("NvFBC_CreateEx", code, 0)?;
         let object = NonNull::new(params.object).ok_or_else(|| Error::Capture("NvFBC_CreateEx sem objeto".into()))?;
         let session = Session { object, _library: library };
         let mut buffer = Box::new(std::ptr::null_mut());

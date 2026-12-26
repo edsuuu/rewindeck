@@ -13,6 +13,7 @@ A imagem vem do modo de demonstração, com uma cena desenhada no lugar do jogo.
 - **Replay:** guarda de 15 segundos a 30 minutos em disco e salva quando você pede.
 - **Gravação:** tela inteira em MP4, a 30, 60 ou 120 quadros por segundo e de 10 a 130 Mbps.
 - **Galeria e corte:** toca os vídeos, e a sobreposição corta sem perder qualidade. O editor da janela acerta o quadro exato, tira o som ou deixa em pé (9:16). Se o começo não cair num quadro-chave, ou se o formato mudar, a imagem é recodificada em H.264.
+- **Pastas por jogo:** cada vídeo vai para a pasta do jogo aberto, e a galeria separa por jogo. Fora de um jogo, vai para "Área de trabalho".
 - **Som:** sistema e microfone, juntos ou em trilhas separadas, com filtro de ruído no microfone.
 - **FPS:** um contador no canto. O Windows só deixa contar os quadros do jogo para administrador ou para quem está no grupo de log de desempenho. Nas outras contas, o número vem da captura e só aparece com o Replay ou a gravação ligados.
 - **Driver NVIDIA:** avisa quando sai um novo. Só baixa e abre o instalador se você pedir.
@@ -25,10 +26,13 @@ A imagem vem do modo de demonstração, com uma cena desenhada no lugar do jogo.
 | Alt+F9 | Começar ou parar a gravação |
 | Alt+F12 | Mostrar ou esconder o FPS |
 
+Cada um pode ser trocado, inclusive por uma tecla sozinha, como End.
+
 ## Limites conhecidos
 
 - Não há versão pronta para baixar. É preciso compilar.
-- Só o monitor principal é gravado.
+- Só o monitor principal é gravado. Se outro passar a ser o principal durante uma gravação, ela termina e outra começa nele.
+- Trocar o driver da NVIDIA pode desligar o NvFBC. O Diagnóstico mostra isso e tem o botão para ligar, que reinicia a placa de vídeo.
 - Vídeo protegido, como streaming com DRM, sai preto. O programa avisa e continua gravando o resto.
 - Em placas NVIDIA, os avisos e o sinal do Rewindeck aparecem no vídeo.
 - Num vídeo gravado em placa NVIDIA e aberto em tela cheia, o relógio do Windows apareceu apagado. A causa ainda não foi encontrada.
@@ -52,7 +56,7 @@ cargo build --release --locked -p rewindeck
 .\target\release\rewindeck.exe
 ```
 
-Instalador para o seu usuário, criado em `target\`. Ele não é assinado e faz o Rewindeck abrir junto com o Windows, o que dá para desligar no Gerenciador de Tarefas:
+Instalador, criado em `target\`. Ele não é assinado, instala em Arquivos de Programas e pede administrador uma vez. Depois disso o Rewindeck abre junto com o Windows, como administrador e sem perguntar. Dá para desligar nas Preferências:
 
 ```powershell
 winget install NSIS.NSIS

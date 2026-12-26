@@ -13,13 +13,13 @@ use std::{
 use eframe::egui::{Context, IconData, SystemTheme, TextureId, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use rewindeck_core::{contract::Snapshot, hotkeys::Combo};
 use rewindeck_ui::{
-    Desk, DeskShell, Driver, DriverState, Export, Exporter, Folder, Fps, Journal, Library, Outcome, Page, Player, Section, Shell,
+    Desk, DeskShell, Driver, DriverState, Export, Exporter, Folder, Fps, Journal, Library, Outcome, Page, Player, Section, Shell, Startup,
 };
 
 use crate::{bridge::Command, clips::ClipMaker, icon::AppIcon, journal::LogJournal, shell::AppShell};
 
 /// A sobreposição tem outro título: as funções do Windows acham as janelas por ele.
-const TITLE: &str = "Rewindeck";
+pub const TITLE: &str = "Rewindeck";
 /// A miniatura fica pronta pouco depois do aviso de vídeo salvo.
 const THUMBNAIL_DELAY: Duration = Duration::from_secs(1);
 
@@ -44,6 +44,7 @@ pub struct Parts {
     pub maker: ClipMaker,
     pub driver: Box<dyn Driver>,
     pub journal: LogJournal,
+    pub startup: Box<dyn Startup>,
     pub commands: Sender<Command>,
 }
 
@@ -52,8 +53,8 @@ pub struct DeskWindow;
 
 impl DeskWindow {
     pub fn new(parts: Parts) -> Self {
-        let Parts { shell, maker, driver, journal, commands } = parts;
-        let shell = ProgramShell { base: shell, maker, driver, journal };
+        let Parts { shell, maker, driver, journal, startup, commands } = parts;
+        let shell = ProgramShell { base: shell, maker, driver, journal, startup };
         let room = Room {
             desk: Desk::default(),
             shell,
@@ -242,6 +243,7 @@ struct ProgramShell {
     maker: ClipMaker,
     driver: Box<dyn Driver>,
     journal: LogJournal,
+    startup: Box<dyn Startup>,
 }
 
 impl Shell for ProgramShell {
@@ -277,6 +279,10 @@ impl Shell for ProgramShell {
         self.base.fps()
     }
 
+    fn turn_on_nvfbc(&mut self) -> Outcome {
+        self.base.turn_on_nvfbc()
+    }
+
     fn backdrop(&self) -> Option<TextureId> {
         self.base.backdrop()
     }
@@ -297,5 +303,9 @@ impl DeskShell for ProgramShell {
 
     fn journal(&mut self) -> &mut dyn Journal {
         &mut self.journal
+    }
+
+    fn startup(&mut self) -> &mut dyn Startup {
+        self.startup.as_mut()
     }
 }

@@ -30,6 +30,9 @@ enum Listing {
     Ready(Vec<Video>),
 }
 
+/// Liga o NvFBC no driver e fecha o programa.
+pub type TurnOnNvFbc = Arc<dyn Fn() -> Outcome>;
+
 pub struct AppShell {
     places: Places,
     /// A janela que desenha o que chega daqui.
@@ -42,6 +45,7 @@ pub struct AppShell {
     loading: Option<Receiver<io::Result<Vec<Video>>>>,
     player: Box<dyn Player>,
     trash: Trash,
+    nvfbc: TurnOnNvFbc,
     context: Context,
     /// Dona das janelas do sistema. Sem ela, elas abririam atrás da sobreposição, que fica sempre por cima.
     window: Option<Arc<Window>>,
@@ -56,6 +60,7 @@ impl AppShell {
         config: Config,
         player: Box<dyn Player>,
         trash: Trash,
+        nvfbc: TurnOnNvFbc,
     ) -> Self {
         Self {
             places,
@@ -66,6 +71,7 @@ impl AppShell {
             loading: None,
             player,
             trash,
+            nvfbc,
             context: creation.egui_ctx.clone(),
             window: creation.winit_window().cloned(),
             backdrop: None,
@@ -178,6 +184,10 @@ impl Shell for AppShell {
 
     fn fps(&self) -> Option<Fps> {
         self.fps
+    }
+
+    fn turn_on_nvfbc(&mut self) -> Outcome {
+        (self.nvfbc)()
     }
 
     fn backdrop(&self) -> Option<TextureId> {

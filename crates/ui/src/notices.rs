@@ -466,10 +466,12 @@ fn describe(language: Language, notice: &Notice) -> (&'static str, String) {
             "Capture failed. Recording goes on with the last image",
         ),
         Notice::CaptureRecovered => plain(icons::CHECK, "A captura voltou", "Capture is back"),
-        Notice::ProtectedContent { window: None } => {
-            plain(icons::WARNING, "Parte da tela é protegida e sai preta no vídeo", "Part of the screen is protected and records as black")
-        }
-        Notice::ProtectedContent { window: Some(window) } => {
+        Notice::NvFbcOff => plain(
+            icons::WARNING,
+            "O NvFBC está desligado no driver. Ligue em Diagnóstico",
+            "NvFBC is off in the driver. Turn it on in Diagnostics",
+        ),
+        Notice::ProtectedContent { window } => {
             // Título de janela não tem limite, e o motivo precisa caber.
             let short: String = window.chars().take(28).collect();
             let window = if short.len() < window.len() { format!("{}…", short.trim_end()) } else { short };

@@ -1,13 +1,14 @@
 use egui::{Align2, Color32, Rect, accesskit::Role, pos2, vec2};
 use rewindeck_core::{
     black::Verdict,
-    contract::{CaptureStatus, Method, MethodChoice},
+    contract::{CaptureStatus, Method, MethodChoice, NvFbcState},
 };
 
 use super::{Page, Screen, Turn};
 use crate::{
     icons,
     kit::{Kit, State, Weight},
+    nvfbc_entry::NvFbcEntry,
     text,
     theme::{self, bold, regular},
 };
@@ -87,55 +88,56 @@ impl Screen {
         kit.icon(kit.rect(660.0, 250.0, 32.0, 40.0).center(), icon, 28.0, color);
         kit.text(kit.rect(706.0, 248.0, 554.0, 44.0), Align2::LEFT_CENTER, verdict, regular(16.0), theme::TEXT);
 
-        let images = capture.probes.as_ref().map_or([None, None], |probes| self.textures.probes(kit.ui.ctx(), probes));
-        for (slot, method) in [Method::Wgc, Method::Dda].into_iter().enumerate() {
-            let x = 660.0 + 310.0 * slot as f32;
-            let in_use = capture.method == Some(method);
-            let frame = kit.rect(x, 312.0, 290.0, 163.0);
-            kit.fill(frame, theme::FIELD);
-            let empty = kit.t("Sem imagem ainda", "No image yet");
-            let mut described = empty;
-            if let Some(texture) = images[slot] {
-                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                kit.ui.painter().image(texture, frame, whole, Color32::WHITE);
-                described = kit.t("Imagem da última comparação", "Image from the last comparison");
-            } else {
-                kit.paint(frame, Align2::CENTER_CENTER, empty, regular(16.0), theme::MUTED);
+        self.methods(kit, capture);
+
+        if self.nvfbc.is_asking() {
+            paragraph(kit, 500.0, 110.0, NvFbcEntry::warning(kit), theme::TEXT);
+            if kit.side_button(0, "nvfbc confirm", kit.t("Ligar agora", "Turn on now"), Weight::Main).clicked() {
+                self.nvfbc.confirm(turn.shell);
+                self.focus = Some("nvfbc on".into());
             }
-            kit.say(frame, &format!("{}: {described}", text::method(method)));
-            if in_use {
-                kit.fill(kit.rect(x, 475.0, 290.0, 3.0), theme::ACCENT);
+            if kit.side_button(1, "nvfbc cancel", kit.t("Cancelar", "Cancel"), Weight::Common).clicked() {
+                self.nvfbc.cancel();
+                self.focus = Some("nvfbc on".into());
             }
-            kit.text(kit.rect(x, 486.0, 290.0, 22.0), Align2::LEFT_CENTER, text::method(method), bold(16.0), theme::TEXT);
-            let protected = capture.probes.as_ref().is_some_and(|probes| probes[slot].protected);
-            let state = match (in_use, protected) {
-                (true, true) => kit.t("Em uso, com conteúdo protegido", "In use, with protected content"),
-                (true, false) => kit.t("Em uso", "In use"),
-                (false, true) => kit.t("Com conteúdo protegido", "With protected content"),
-                (false, false) => kit.t("Em espera", "Standing by"),
-            };
-            let color = if in_use { theme::ACCENT } else { theme::MUTED };
-            kit.text(kit.rect(x, 508.0, 290.0, 20.0), Align2::LEFT_CENTER, state, regular(12.0), color);
+            return;
         }
 
+        let nvidia = capture.nvfbc != NvFbcState::Unavailable || capture.method == Some(Method::NvFbc);
         let mode = match choice {
             MethodChoice::Auto => kit.t(
-                "Automático: grava com o NvFBC da NVIDIA e, se ele falhar, passa para estes dois do Windows e troca entre eles quando só um fica preto.",
-                "Automatic: records with NVIDIA NvFBC and, if it fails, moves to these two from Windows, switching between them when only one goes black.",
+                "O NvFBC da NVIDIA é sempre o primeiro. Se o driver recusar, a gravação passa para os dois do Windows e troca entre eles quando só um fica preto.",
+                "NVIDIA NvFBC always comes first. If the driver refuses, recording moves to the two from Windows, switching between them when only one goes black.",
+            ),
+            MethodChoice::Fixed(_) if nvidia => kit.t(
+                "Você escolheu um método do Windows, e o NvFBC está de fora. Volte a ele no botão ao lado.",
+                "You picked a Windows method, and NvFBC is left out. Go back to it with the button on the side.",
             ),
             MethodChoice::Fixed(_) => kit.t(
                 "Você escolheu o método, e a troca automática está desligada. Volte ao automático se a tela sair preta.",
                 "You picked the method, and automatic switching is off. Go back to automatic if the screen records as black.",
             ),
         };
-        paragraph(kit, 552.0, 66.0, mode, theme::TEXT);
+        paragraph(kit, 500.0, 66.0, mode, theme::TEXT);
         let limits = kit.t(
             "Vídeo protegido, como o da Netflix, e janela que pede para não ser gravada saem pretos por regra do Windows e do serviço. Trocar de método não muda isso.",
             "Protected video, such as Netflix, and windows that ask not to be recorded come out black by rule of Windows and of the service. Switching methods doesn't change that.",
         );
-        paragraph(kit, 634.0, 88.0, limits, theme::MUTED);
+        paragraph(kit, 582.0, 88.0, limits, theme::MUTED);
+        if let Some(reason) = self.nvfbc.refusal() {
+            kit.warning(kit.rect(660.0, 686.0, 600.0, 66.0), reason);
+        }
 
-        if kit.side_button(0, "swap", kit.t("Trocar método", "Switch method"), Weight::Main).clicked() {
+        let mut slot = 0;
+        if capture.nvfbc == NvFbcState::Off {
+            if kit.side_button(slot, "nvfbc on", kit.t("Ligar o NvFBC", "Turn NvFBC on"), Weight::Main).clicked() {
+                self.nvfbc.ask();
+                self.focus = Some("nvfbc cancel".into());
+            }
+            slot += 1;
+        }
+        let weight = if slot == 0 { Weight::Main } else { Weight::Common };
+        if kit.side_button(slot, "swap", kit.t("Trocar método", "Switch method"), weight).clicked() {
             let current = match choice {
                 MethodChoice::Fixed(method) => method,
                 MethodChoice::Auto => capture.method.unwrap_or(Method::Wgc),
@@ -143,14 +145,62 @@ impl Screen {
             turn.config.capture.choice = MethodChoice::Fixed(if current == Method::Wgc { Method::Dda } else { Method::Wgc });
         }
         kit.locked(choice == MethodChoice::Auto, |kit| {
-            let response = kit.side_button(1, "auto", kit.t("Voltar ao automático", "Back to automatic"), Weight::Common);
+            let name = if nvidia { kit.t("Voltar ao NvFBC", "Back to NvFBC") } else { kit.t("Voltar ao automático", "Back to automatic") };
+            let response = kit.side_button(slot + 1, "auto", name, Weight::Common);
             if response.clicked() {
                 turn.config.capture.choice = MethodChoice::Auto;
                 self.focus = Some("swap".into());
             }
-            response.on_disabled_hover_text(kit.t("A troca automática já está ligada", "Automatic switching is already on"));
+            let same = if nvidia {
+                kit.t("O NvFBC já é o primeiro", "NvFBC already comes first")
+            } else {
+                kit.t("A troca automática já está ligada", "Automatic switching is already on")
+            };
+            response.on_disabled_hover_text(same);
         });
-        self.back_button(kit, 2);
+        self.back_button(kit, slot + 2);
+    }
+
+    /// Os três métodos lado a lado, com o da NVIDIA na frente. Ele não entra na comparação, e por isso não tem imagem.
+    fn methods(&mut self, kit: &mut Kit, capture: &CaptureStatus) {
+        let images = capture.probes.as_ref().map_or([None, None], |probes| self.textures.probes(kit.ui.ctx(), probes));
+        for (slot, method) in [Method::NvFbc, Method::Wgc, Method::Dda].into_iter().enumerate() {
+            let x = 660.0 + 204.0 * slot as f32;
+            let in_use = capture.method == Some(method);
+            let frame = kit.rect(x, 312.0, 192.0, 108.0);
+            kit.fill(frame, theme::FIELD);
+            let color = if in_use { theme::ACCENT } else { theme::MUTED };
+            let state = match slot.checked_sub(1) {
+                None => {
+                    kit.icon(frame.center(), icons::CARD, 44.0, color);
+                    NvFbcEntry::state(kit, capture)
+                }
+                Some(probe) => {
+                    let empty = kit.t("Sem imagem ainda", "No image yet");
+                    let mut described = empty;
+                    if let Some(texture) = images[probe] {
+                        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        kit.ui.painter().image(texture, frame, whole, Color32::WHITE);
+                        described = kit.t("Imagem da última comparação", "Image from the last comparison");
+                    } else {
+                        kit.paint(frame, Align2::CENTER_CENTER, empty, regular(14.0), theme::MUTED);
+                    }
+                    kit.say(frame, &format!("{}: {described}", text::method(method)));
+                    let protected = capture.probes.as_ref().is_some_and(|probes| probes[probe].protected);
+                    match (in_use, protected) {
+                        (true, true) => kit.t("Em uso, com parte protegida", "In use, partly protected"),
+                        (true, false) => kit.t("Em uso", "In use"),
+                        (false, true) => kit.t("Com parte protegida", "Partly protected"),
+                        (false, false) => kit.t("Em espera", "Standing by"),
+                    }
+                }
+            };
+            if in_use {
+                kit.fill(kit.rect(x, 420.0, 192.0, 3.0), theme::ACCENT);
+            }
+            kit.text(kit.rect(x, 430.0, 196.0, 22.0), Align2::LEFT_CENTER, text::method(method), bold(14.0), theme::TEXT);
+            kit.text(kit.rect(x, 452.0, 196.0, 20.0), Align2::LEFT_CENTER, state, regular(12.0), color);
+        }
     }
 }
 
@@ -161,6 +211,22 @@ pub(crate) fn verdict(kit: &Kit, capture: &CaptureStatus) -> (&'static str, Colo
             icons::GAUGE,
             theme::MUTED,
             kit.t("NvFBC em uso. Os indicadores e avisos aparecem no vídeo.", "NvFBC in use. Badges and notices show up in the video."),
+        ),
+        _ if capture.nvfbc == NvFbcState::Off => (
+            icons::WARNING,
+            theme::WARN,
+            kit.t(
+                "O NvFBC está desligado no driver da NVIDIA. Trocar de driver costuma fazer isso.",
+                "NvFBC is off in the NVIDIA driver. Changing drivers usually does that.",
+            ),
+        ),
+        _ if capture.nvfbc == NvFbcState::Blocked && capture.choice == MethodChoice::Auto => (
+            icons::WARNING,
+            theme::WARN,
+            kit.t(
+                "Uma janela que pede para não ser gravada parou o NvFBC. Ele volta sozinho quando ela sair.",
+                "A window that asks not to be recorded stopped NvFBC. It comes back by itself once the window is gone.",
+            ),
         ),
         (Verdict::NotChecked, _) if capture.method.is_none() => (
             icons::GAUGE,

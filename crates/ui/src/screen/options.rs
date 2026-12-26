@@ -280,7 +280,7 @@ impl Screen {
             (true, message) => kit.warning(area, &message),
             (false, message) => kit.text(area, Align2::LEFT_CENTER, &message, regular(16.0), theme::MUTED),
         }
-        if let Some(message) = self.hotkeys.taken_warning(kit, &turn.config.hotkeys) {
+        if let Some(message) = self.hotkeys.warning(kit, &turn.config.hotkeys) {
             kit.warning(kit.rect(660.0, 794.0, 600.0, 44.0), message);
         }
 

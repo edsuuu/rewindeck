@@ -61,6 +61,27 @@ impl Drop for Partial {
     }
 }
 
+/// A pasta de vídeos e as dos jogos, que ficam um nível dentro dela. Atalho para outra pasta não conta.
+pub fn folders(videos: &Path) -> Vec<PathBuf> {
+    let inside = fs::read_dir(videos).into_iter().flatten().flatten();
+    let games = inside.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path());
+    std::iter::once(videos.to_owned()).chain(games).collect()
+}
+
+/// Se o nome é dos que o Rewindeck dá: `Rewindeck …` ou, na pasta de um jogo, `<Jogo> 2026-12-23 21.40.12…`.
+pub fn is_ours(file: &Path, ending: &str) -> bool {
+    let text = |part: Option<&std::ffi::OsStr>| part.and_then(|part| part.to_str()).map(str::to_owned);
+    let Some(name) = text(file.file_name()).filter(|name| name.ends_with(ending)) else { return false };
+    let game = text(file.parent().and_then(Path::file_name));
+    name.starts_with("Rewindeck ") || game.is_some_and(|game| name.strip_prefix(&game).is_some_and(starts_with_date))
+}
+
+fn starts_with_date(text: &str) -> bool {
+    let pattern = b" 0000-00-00 00.00.00";
+    let same = |(byte, wanted): (u8, &u8)| if *wanted == b'0' { byte.is_ascii_digit() } else { byte == *wanted };
+    text.len() >= pattern.len() && text.bytes().zip(pattern).all(same)
+}
+
 /// `nome.mp4`, `nome (2).mp4`, `nome (3).mp4`: os que ainda não existem.
 pub fn free_names(wanted: &Path) -> impl Iterator<Item = PathBuf> {
     let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
@@ -95,6 +116,14 @@ mod tests {
         let mut names: Vec<_> = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn only_the_names_we_give_are_ours() {
+        let ours = |path: &str| is_ours(Path::new(path), ".mp4");
+        assert!(ours("v/Rewindeck 2026-01-01 00.00.00.mp4") && ours("v/Jogo: 2/Jogo: 2 2026-01-01 00.00.00 (2).mp4"));
+        assert!(!ours("v/Férias.mp4") && !ours("v/Jogo/Jogo 2026.mp4") && !ours("v/Jogo/Outro 2026-01-01 00.00.00.mp4"));
+        assert!(!ours("v/Jogo/Jogo 2026-01-01 00.00.00.mkv") && !ours("v/Jogo/Jogo.mp4"));
     }
 
     #[test]

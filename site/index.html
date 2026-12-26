@@ -86,7 +86,7 @@
               </div>
               <div class="feature">
                 <dt><svg class="icon" aria-hidden="true"><use href="#icon-gallery"/></svg>Galeria e corte</dt>
-                <dd>Toca os vídeos, e a sobreposição corta sem perder qualidade. O editor da janela acerta o quadro exato, tira o som ou deixa o vídeo em pé, no formato 9:16. Se o começo não cair num quadro-chave, ou se o formato mudar, a imagem é recodificada em H.264.</dd>
+                <dd>Separa os vídeos por jogo e toca cada um, e a sobreposição corta sem perder qualidade. O editor da janela acerta o quadro exato, tira o som ou deixa o vídeo em pé, no formato 9:16. Se o começo não cair num quadro-chave, ou se o formato mudar, a imagem é recodificada em H.264.</dd>
               </div>
               <div class="feature">
                 <dt><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg>Som</dt>
@@ -202,10 +202,10 @@
 cd rewindeck
 cargo build --release --locked -p rewindeck
 .\target\release\rewindeck.exe</code></pre>
-            <p>Para gerar um instalador só seu, sem pedir administrador:</p>
+            <p>Para gerar o instalador:</p>
             <pre tabindex="0" aria-label="Comandos para gerar o instalador"><code>winget install NSIS.NSIS
 .\installer\build.ps1</code></pre>
-            <p>Esse instalador faz o Rewindeck abrir junto com o Windows. Dá para desligar isso no Gerenciador de Tarefas.</p>
+            <p>Ele pede administrador uma vez. Depois disso o Rewindeck abre junto com o Windows, como administrador e sem perguntar. Dá para desligar isso nas Preferências.</p>
             <h3>O que ainda falta</h3>
             <ul class="plain">
               <li>Só o monitor principal é gravado.</li>

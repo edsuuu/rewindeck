@@ -4,7 +4,7 @@ use std::{mem, sync::Arc};
 
 use rewindeck_core::{
     black::{self, Comparison, Decider, Grid, Limits, Verdict},
-    contract::{CaptureConfig, CaptureStatus, Error, Method, MethodChoice, Notice, Probe, SECOND, Tick},
+    contract::{CaptureConfig, CaptureStatus, Error, Method, MethodChoice, Notice, NvFbcState, Probe, SECOND, Tick},
 };
 
 use crate::sources::{Frame, Image, VideoSource};
@@ -51,15 +51,15 @@ pub struct Setup {
     pub dda: Open,
     /// Captura NVIDIA, a primeira no automático. `None`: o monitor não está numa placa NVIDIA.
     pub nvfbc: Option<Open>,
-    /// Se há na tela alguma janela que faz o NvFBC recusar a captura. Enquanto houver, nem adianta tentar.
-    pub nvfbc_blocked: Box<dyn FnMut() -> bool + Send>,
+    /// O que impede o NvFBC agora. Enquanto não for `Ready`, nem adianta tentar.
+    pub nvfbc_state: Box<dyn FnMut() -> NvFbcState + Send>,
     /// Títulos das janelas que pedem para não ser capturadas.
     pub protected_windows: Box<dyn FnMut() -> Vec<String> + Send>,
 }
 
 /// Quando tentar o NvFBC de novo.
 struct Return {
-    blocked: Box<dyn FnMut() -> bool + Send>,
+    ask: Box<dyn FnMut() -> NvFbcState + Send>,
     at: Tick,
     every: Tick,
     /// Desde quando ele está aberto na tentativa de agora, sem ter entregado imagem.
@@ -95,6 +95,7 @@ pub struct Switcher {
     /// Método do Windows que entra quando o NvFBC falha.
     backup: Method,
     comeback: Return,
+    nvfbc_state: NvFbcState,
     protected_windows: Box<dyn FnMut() -> Vec<String> + Send>,
     decider: Decider,
     /// Instante do último pedido.
@@ -116,14 +117,12 @@ pub struct Switcher {
     probes: Option<Arc<[Probe; 2]>>,
     /// As janelas protegidas já avisadas nesta gravação. Cada uma se diz uma vez.
     windows: Vec<String>,
-    /// O aviso de conteúdo protegido sem janela conhecida já saiu nesta gravação.
-    told_protected: bool,
     notices: Vec<Notice>,
 }
 
 impl Switcher {
     pub fn new(setup: Setup) -> Self {
-        let Setup { monitor, size, config, limits, wgc, dda, nvfbc, nvfbc_blocked, protected_windows } = setup;
+        let Setup { monitor, size, config, limits, wgc, dda, nvfbc, nvfbc_state, protected_windows } = setup;
         let prefers_nvfbc = nvfbc.is_some();
         let backup = config.last_good.get(&monitor).copied().filter(|method| *method != Method::NvFbc).unwrap_or(Method::Wgc);
         let active = match config.choice {
@@ -144,7 +143,8 @@ impl Switcher {
             active,
             prefers_nvfbc,
             backup,
-            comeback: Return { blocked: nvfbc_blocked, at: 0, every: RETURN_EVERY, trying: None, since: None },
+            comeback: Return { ask: nvfbc_state, at: 0, every: RETURN_EVERY, trying: None, since: None },
+            nvfbc_state: if prefers_nvfbc { NvFbcState::Ready } else { NvFbcState::Unavailable },
             protected_windows,
             decider: Decider::new(limits),
             last: None,
@@ -158,7 +158,6 @@ impl Switcher {
             verdict: Verdict::NotChecked,
             probes: None,
             windows: Vec::new(),
-            told_protected: false,
             notices: Vec::new(),
         }
     }
@@ -173,6 +172,18 @@ impl Switcher {
             Method::Dda => Method::Wgc,
             Method::NvFbc => Method::Wgc,
         }
+    }
+
+    /// Pergunta ao driver e à tela o que impede o NvFBC, e devolve a resposta. O estado guardado conta também a recusa ao
+    /// abrir: há driver que não sabe responder, e só uma nova tentativa diz se ela acabou.
+    fn look_at_nvfbc(&mut self) -> NvFbcState {
+        if !self.prefers_nvfbc {
+            return NvFbcState::Unavailable;
+        }
+        let answer = (self.comeback.ask)();
+        let refused = self.slot(Method::NvFbc).refused;
+        self.nvfbc_state = if answer == NvFbcState::Ready && refused { NvFbcState::Off } else { answer };
+        answer
     }
 
     fn is_automatic(&self) -> bool {
@@ -190,7 +201,7 @@ impl Switcher {
         self.decider = Decider::new(self.limits);
         self.verdict = Verdict::NotChecked;
         self.windows.clear();
-        self.told_protected = false;
+        self.look_at_nvfbc();
         (self.comeback.every, self.comeback.trying, self.comeback.since) = (RETURN_EVERY, None, None);
         self.starting = (self.is_automatic() && self.limits.probe_every > 0).then_some(now);
         self.next_probe = if self.starting.is_some() { now } else { now + self.limits.probe_every };
@@ -244,14 +255,10 @@ impl Switcher {
         let comparison = comparison.unwrap_or_default();
 
         self.verdict = comparison.verdict;
-        let windows = (self.protected_windows)();
-        // O sinal do Windows vai e volta com a mesma tela: repetido, o aviso só atrapalha.
-        if self.verdict == Verdict::Protected && windows.is_empty() && !mem::replace(&mut self.told_protected, true) {
-            self.notices.push(Notice::ProtectedContent { window: None });
-        }
-        for title in windows {
+        // Só o sinal do Windows, sem janela nenhuma pedindo proteção, não vira aviso: ele aparece com a tela inteira visível.
+        for title in (self.protected_windows)() {
             if !self.windows.contains(&title) {
-                self.notices.push(Notice::ProtectedContent { window: Some(title.clone()) });
+                self.notices.push(Notice::ProtectedContent { window: title.clone() });
                 self.windows.push(title);
             }
         }
@@ -337,6 +344,10 @@ impl Switcher {
     /// Troca o NvFBC pela reserva e compara os dois métodos do Windows como no começo de uma gravação.
     fn fall_back(&mut self, now: Tick) {
         self.slot(Method::NvFbc).close();
+        self.look_at_nvfbc();
+        if self.nvfbc_state == NvFbcState::Off {
+            self.notices.push(Notice::NvFbcOff);
+        }
         self.switch(self.backup);
         self.comeback.fell(now);
         self.waiting = None;
@@ -351,7 +362,7 @@ impl Switcher {
             return None;
         }
         if self.comeback.trying.is_none() {
-            if (self.comeback.blocked)() {
+            if self.look_at_nvfbc() != NvFbcState::Ready {
                 self.comeback.at = now + RETURN_EVERY;
                 return None;
             }
@@ -495,7 +506,8 @@ impl VideoSource for Switcher {
     }
 
     fn status(&self) -> CaptureStatus {
-        CaptureStatus { method: Some(self.active), choice: self.choice, verdict: self.verdict, probes: self.probes.clone() }
+        let nvfbc = if self.active == Method::NvFbc { NvFbcState::Ready } else { self.nvfbc_state };
+        CaptureStatus { method: Some(self.active), nvfbc, choice: self.choice, verdict: self.verdict, probes: self.probes.clone() }
     }
 }
 
@@ -508,11 +520,13 @@ struct Slot {
     failures: u32,
     retry_at: Tick,
     reason: String,
+    /// O driver respondeu que o NvFBC está desligado, e nenhuma imagem chegou depois disso.
+    refused: bool,
 }
 
 impl Slot {
     fn new(open: Open) -> Self {
-        Self { open, capture: None, has_image: false, failures: 0, retry_at: Tick::MIN, reason: String::new() }
+        Self { open, capture: None, has_image: false, failures: 0, retry_at: Tick::MIN, reason: String::new(), refused: false }
     }
 
     fn close(&mut self) {
@@ -542,6 +556,7 @@ impl Slot {
         let image = self.call(now, act)?;
         if image.is_some() {
             self.failures = 0;
+            self.refused = false;
         }
         Ok(image)
     }
@@ -571,6 +586,7 @@ impl Slot {
     fn fail(&mut self, now: Tick, error: &Error) {
         self.capture = None;
         self.has_image = false;
+        self.refused = matches!(error, Error::NvFbcOff);
         self.failures += 1;
         self.retry_at = if self.failures == 1 { now } else { now + RETRY_EVERY };
         self.reason = match error {

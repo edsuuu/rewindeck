@@ -272,10 +272,12 @@ pub enum Notice {
         reason: String,
     },
     CaptureRecovered,
-    /// Com o título da janela, quando o Windows diz qual é.
+    /// Uma janela à vista pede para não ser capturada. Com o título dela.
     ProtectedContent {
-        window: Option<String>,
+        window: String,
     },
+    /// O driver da NVIDIA está com o NvFBC desligado, e a captura ficou com o Windows.
+    NvFbcOff,
     MethodSwitched {
         monitor: String,
         from: Method,
@@ -322,9 +324,23 @@ pub struct Probe {
     pub protected: bool,
 }
 
+/// O que impede ou não o NvFBC nesta tela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NvFbcState {
+    /// O monitor não está numa placa NVIDIA, ou ninguém perguntou ainda.
+    #[default]
+    Unavailable,
+    Ready,
+    /// Uma janela à vista pede para não ser capturada, e o driver recusa a tela inteira.
+    Blocked,
+    /// Desligado no driver. Trocar de driver costuma fazer isso.
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CaptureStatus {
     pub method: Option<Method>,
+    pub nvfbc: NvFbcState,
     pub choice: MethodChoice,
     pub verdict: Verdict,
     /// Imagens da última sonda: a do WGC e a do Desktop Duplication, nesta ordem.
@@ -359,6 +375,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error("captura: {0}")]
     Capture(String),
+    #[error("captura: o NvFBC está desligado no driver da NVIDIA")]
+    NvFbcOff,
     #[error("codificador: {0}")]
     Encoder(String),
     #[error("tocador: {0}")]
