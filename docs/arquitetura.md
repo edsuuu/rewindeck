@@ -199,8 +199,10 @@ e só dá o nome final a ele se o SHA-256 for o publicado. O endereço do downlo
 
 O clique no aviso é com o `app` (`update.rs`): ele guarda a seção, o vídeo aberto e o lugar da janela em `volta.json`, abre uma
 cópia do programa como ajudante (`startup.rs`, `update-install`) e fecha. O ajudante espera a trava, roda o instalador em silêncio
-e abre o programa, tenha a troca dado certo ou não. O instalador não é assinado: quem controla as releases controla o que é
-instalado.
+e abre o programa, tenha a troca dado certo ou não.
+
+O instalador aberto à mão, com o programa aberto, faz o mesmo: pede à janela principal que feche, espera o programa guardar o
+estado e terminar a gravação, e o abre de novo no fim. Ele não é assinado: quem controla as releases controla o que é instalado.
 
 ## crates/app — o binário `rewindeck`
 

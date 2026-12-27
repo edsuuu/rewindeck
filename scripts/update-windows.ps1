@@ -62,4 +62,15 @@ Wait-Until 'o programa abriu de novo' 30 { (Get-Openings) -eq 2 -and (Get-Opened
 Wait-Until 'a janela voltou' 30 { $null -ne (Get-Window) }
 if (Test-Path $back) { throw 'o estado da janela não foi usado' }
 if (Select-String -Path $log -Pattern 'atualização não entrou' -Quiet) { throw 'o programa achou que a atualização falhou' }
+
+# O instalador aberto pela pessoa, com o programa aberto: ele fecha o programa e o abre de novo.
+$old = (Get-Opened)[0]
+$again = Start-Process $Setup '/S' -PassThru
+$null = $again.Handle
+# O -Wait esperaria também o programa que o instalador abre.
+if (-not $again.WaitForExit(60000)) { throw 'com o programa aberto, o instalador não terminou' }
+if ($again.ExitCode -ne 0) { throw "com o programa aberto, o instalador saiu com $($again.ExitCode)" }
+Wait-Until 'o programa aberto deu lugar a outro' 30 { (Get-Openings) -eq 3 -and (Get-Opened).Count -eq 1 -and (Get-Opened)[0].Id -ne $old.Id }
+Wait-Until 'a janela voltou de novo' 30 { $null -ne (Get-Window) }
+if (-not (Select-String -Path $log -Pattern 'fechado de fora' -Quiet)) { throw 'o programa não terminou por conta própria' }
 Stop-Process -Id (Get-Opened)[0].Id

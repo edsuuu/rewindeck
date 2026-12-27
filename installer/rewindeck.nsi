@@ -7,6 +7,7 @@ Unicode true
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "WordFunc.nsh"
+!include "WinMessages.nsh"
 
 !ifndef VERSION
   !error "Compile por installer\build.ps1: falta /DVERSION"
@@ -17,6 +18,8 @@ SetCompressor /SOLID lzma
 !endif
 !define APP       "Rewindeck"
 !define EXE       "rewindeck.exe"
+; O nome da janela principal, que existe até escondida. É o TITLE de crates\app\src\overlay.rs.
+!define WINDOW    "Rewindeck, sobreposição"
 !define RUNKEY    "Software\Microsoft\Windows\CurrentVersion\Run"
 !define ICON      "${ROOT}\assets\icons\rewindeck.ico"
 !define REGKEY    "Software\${APP}"
@@ -43,6 +46,7 @@ VIAddVersionKey "LegalCopyright"  "Apache-2.0"
 !define MUI_FINISHPAGE_RUN "$WINDIR\explorer.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "$\"$INSTDIR\${EXE}$\""
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP}"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW HideRun
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -51,11 +55,15 @@ VIAddVersionKey "LegalCopyright"  "Apache-2.0"
 Var Installed
 ; Até a versão 0.8 cada pessoa tinha a cópia dela, na pasta dela.
 Var OldDir
+; "1": o programa estava aberto, e fomos nós que o fechamos.
+Var Closed
 
-; O Windows não deixa trocar um programa aberto. Não o fechamos à força: pode haver gravação em andamento.
+; O Windows não deixa trocar um programa aberto. Fechar a janela principal é como Sair no ícone: ele termina a gravação em curso
+; e guarda como estava antes de acabar. Nunca o derrubamos.
 !macro WaitForExit prefix
   ; Recebe a pasta do programa em $1.
   Function ${prefix}WaitForExit
+    StrCpy $3 0
     retry:
       IfFileExists "$1\${EXE}" 0 free
       ClearErrors
@@ -64,6 +72,21 @@ Var OldDir
       FileClose $0
       Goto free
     busy:
+      ; Até 60 segundos: uma gravação longa leva um pouco para ficar inteira no disco. Sem a janela, ele já está acabando: 10.
+      IntCmp $3 0 0 wait wait
+        FindWindow $2 "" "${WINDOW}"
+        StrCmp $2 0 0 +3
+          StrCpy $3 500
+          Goto wait
+        System::Call 'user32::PostMessageW(p r2, i ${WM_CLOSE}, p 0, p 0)'
+        StrCpy $Closed 1
+      wait:
+      IntOp $3 $3 + 1
+      IntCmp $3 600 ask 0 ask
+      Sleep 100
+      Goto retry
+    ask:
+      StrCpy $3 0
       MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
         "O ${APP} está aberto. Feche pelo ícone perto do relógio (botão direito, Sair) e tente de novo." \
         /SD IDCANCEL IDRETRY retry
@@ -74,6 +97,26 @@ Var OldDir
 !macroend
 !insertmacro WaitForExit ""
 !insertmacro WaitForExit "un."
+
+; Volta para onde estava: quem estava na bandeja fica na bandeja, e a janela aberta abre na mesma página.
+Function Reopen
+  StrCmp $Closed 1 0 done
+  StrCpy $Closed 2
+  Exec '"$INSTDIR\${EXE}" --from-task'
+  done:
+FunctionEnd
+
+Function .onInstFailed
+  Call Reopen
+FunctionEnd
+
+; Com o programa já aberto de novo, não há o que oferecer.
+Function HideRun
+  StrCmp $Closed 2 0 done
+  SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_UNCHECKED} 0
+  ShowWindow $mui.FinishPage.Run ${SW_HIDE}
+  done:
+FunctionEnd
 
 Function .onInit
   SetRegView 64
@@ -141,6 +184,7 @@ Section
   WriteRegStr HKLM "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
+  Call Reopen
 SectionEnd
 
 Section "Uninstall"

@@ -71,6 +71,7 @@ impl DeskWindow {
             shell,
             commands,
             back,
+            place: None,
             open: false,
             hidden_frames: 0,
             focused: false,
@@ -178,6 +179,15 @@ impl DeskWindow {
         self.with(|room| room.desk.hotkey_taken(combo));
     }
 
+    /// Guarda como a janela está, se está aberta: quem fechou o programa de fora foi o instalador, que o abre de novo.
+    pub fn remember(&self) {
+        self.with(|room| {
+            if room.open {
+                room.shell.updates.remember(&room.now());
+            }
+        });
+    }
+
     /// Solta o vídeo aberto e desiste do clipe pela metade.
     pub fn finish(&self) {
         drop(ROOM.take());
@@ -189,6 +199,8 @@ struct Room {
     shell: ProgramShell,
     commands: Sender<Command>,
     back: Option<Back>,
+    /// Onde a janela está. `None`: maximizada.
+    place: Option<Rect>,
     open: bool,
     /// Quadros que faltam pintar antes de a janela aparecer.
     hidden_frames: u32,
@@ -216,6 +228,11 @@ impl Room {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         if self.open {
+            self.place = ui.input(|input| {
+                let window = input.viewport();
+                let place = window.outer_rect.zip(window.inner_rect).map(|(outer, inner)| Rect::from_min_size(outer.min, inner.size()));
+                place.filter(|_| window.maximized != Some(true))
+            });
             self.shell.base.config.clone_from(&snapshot.config);
             self.shell.base.fps = fps;
             self.focus(focused);
@@ -229,7 +246,7 @@ impl Room {
                 let _ = self.commands.send(Command::Request(request));
             }
             if self.shell.updates.take_asked() {
-                self.shell.updates.install(&self.now(&ctx));
+                self.shell.updates.install(&self.now());
             }
         }
         if self.hidden_frames > 0 {
@@ -248,13 +265,8 @@ impl Room {
     }
 
     /// Como a janela está agora.
-    fn now(&self, ctx: &Context) -> Back {
-        let place = ctx.input(|input| {
-            let window = input.viewport();
-            let place = window.outer_rect.zip(window.inner_rect).map(|(outer, inner)| Rect::from_min_size(outer.min, inner.size()));
-            place.filter(|_| window.maximized != Some(true))
-        });
-        Back { section: self.desk.section(), video: self.desk.video().map(Path::to_path_buf), place }
+    fn now(&self) -> Back {
+        Back { section: self.desk.section(), video: self.desk.video().map(Path::to_path_buf), place: self.place }
     }
 
     fn focus(&mut self, focused: bool) {

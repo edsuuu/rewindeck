@@ -3,6 +3,7 @@
 //! `logic` roda sempre, e é quem mostra e esconde. `ui` só desenha.
 
 use std::{
+    cell::Cell,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
@@ -35,6 +36,7 @@ use crate::{
 };
 
 /// Não aparece em lugar nenhum: a sobreposição não tem barra nem botão na barra de tarefas.
+/// O instalador acha o programa aberto por este título, e o fecha.
 pub const TITLE: &str = "Rewindeck, sobreposição";
 /// Os indicadores, o aviso e a notícia de driver novo, na ordem de `App::placed`.
 const SMALL: [(&str, Vec2); 4] = [
@@ -126,6 +128,8 @@ pub struct App {
     /// Quadros que faltam para recortar de novo a sobreposição, que mudou de tamanho aberta.
     recut: u8,
     counted_at: Instant,
+    /// Quem pediu para sair foi o programa ou a pessoa, e não o instalador.
+    leaving: Cell<bool>,
     started: Instant,
     game: Option<TextureHandle>,
     notice_demo: Option<NoticeDemo>,
@@ -166,6 +170,7 @@ impl App {
             scale: 0.0,
             native: 0.0,
             counted_at: Instant::now(),
+            leaving: Cell::new(false),
             started: Instant::now(),
             game: None,
             notice_demo,
@@ -469,6 +474,7 @@ impl App {
     }
 
     fn stop(&self, ctx: &Context, failure: Option<String>) {
+        self.leaving.set(true);
         *self.parts.failure.lock().unwrap_or_else(PoisonError::into_inner) = failure;
         ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
     }
@@ -670,6 +676,10 @@ impl eframe::App for App {
 
     /// Só sai depois de a gravação estar inteira no disco.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.parts.demo && !self.leaving.get() {
+            tracing::info!("fechado de fora");
+            self.parts.desk.remember();
+        }
         self.parts.desk.finish();
         self.parts.bridge.finish();
     }
