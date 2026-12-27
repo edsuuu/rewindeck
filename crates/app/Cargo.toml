@@ -13,6 +13,7 @@ workspace = true
 rewindeck-core.workspace = true
 rewindeck-engine.workspace = true
 rewindeck-ui.workspace = true
+rewindeck-update.workspace = true
 rewindeck-win.workspace = true
 clap.workspace = true
 directories.workspace = true

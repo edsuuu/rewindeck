@@ -16,7 +16,7 @@ use rewindeck_core::{
     text::Language,
 };
 use rewindeck_ui::{
-    BADGE, Badge, Desk, DriverState, Export, Page, Section, Shape, TOAST, Toast, ToastClick, Video, VideoState, badges,
+    BADGE, Badge, Desk, DriverState, Export, Page, Section, Shape, TOAST, Toast, ToastClick, UpdateState, Video, VideoState, badges,
     demo::{
         DemoLibrary, DemoShell, idle, installed, on_nvidia, release, running,
         stage::{Show, Stage, Stand, stages},
@@ -59,8 +59,9 @@ impl World {
     fn fingerprint(&mut self) -> String {
         let playback = rewindeck_ui::Shell::player(&mut self.stand.stage.shell).playback();
         let Stand { screen, desk, stage, .. } = &self.stand;
-        let DemoShell { log, exporter, driver, journal, startup, .. } = &stage.shell;
-        let window = format!("{desk:?} {:?} {} {:?} {} {startup:?}", exporter.state, exporter.clips.len(), driver.log, journal.opened);
+        let DemoShell { log, exporter, driver, journal, startup, updates, .. } = &stage.shell;
+        let window =
+            format!("{desk:?} {:?} {} {:?} {} {startup:?} {updates:?}", exporter.state, exporter.clips.len(), driver.log, journal.opened);
         format!("{:?} {log:?} {playback:?} {screen:?} {window}", self.requests)
     }
 }
@@ -846,6 +847,43 @@ fn the_desk_filters_and_copies_the_logs() {
 #[test]
 fn the_desk_says_its_version() {
     desk(Section::Gallery, idle()).get_by_label(concat!("v", env!("CARGO_PKG_VERSION")));
+}
+
+/// Em cima do número da versão. No meio de uma gravação ou de um clipe, atualizar perderia o vídeo.
+#[test]
+fn a_new_version_is_told_above_the_version_and_waits_for_the_videos() {
+    let ready = |snapshot: Snapshot, export: Export| {
+        let mut stage = Stage::desk("teste", Section::Gallery, snapshot);
+        stage.shell.updates.state = UpdateState::Ready("0.10.12".into());
+        stage.shell.exporter.state = export;
+        harness(stage)
+    };
+    let mut harness = ready(idle(), Export::Idle);
+    let version = harness.get_by_label(concat!("v", env!("CARGO_PKG_VERSION"))).rect();
+    assert!(control(&harness, "Atualização nova v0.10.12").rect().bottom() <= version.top());
+    click(&mut harness, "Atualização nova v0.10.12");
+    assert_eq!(shell(&mut harness).updates.applied, 1);
+    for mut harness in [ready(running(Verdict::Same), Export::Idle), ready(idle(), Export::Working(0.4))] {
+        click(&mut harness, "Atualização nova v0.10.12");
+        assert_eq!(shell(&mut harness).updates.applied, 0);
+    }
+}
+
+/// Depois de se atualizar, o programa abre a seção em que a pessoa estava, e o vídeo.
+#[test]
+fn every_section_is_found_again_by_its_name() {
+    let mut all = vec![Section::Gallery, Section::Driver, Section::Logs];
+    all.extend(Page::ALL.map(Section::Settings).into_iter().filter(|section| Section::named(&section.name()).is_some()));
+    assert_eq!(all.len(), 11);
+    assert!(all.iter().all(|section| Section::named(&section.name()) == Some(*section)));
+    assert_eq!(Section::named("Outra"), None);
+
+    let mut harness = desk(Section::Logs, idle());
+    let video = videos().into_iter().find(|video| video.state == VideoState::Ready).unwrap().path;
+    harness.state_mut().stand.desk.show_video(video.clone());
+    harness.run_steps(3);
+    assert_eq!(harness.state().stand.desk.video(), Some(video.as_path()));
+    assert!(rewindeck_ui::Shell::player(&mut harness.state_mut().stand.stage.shell).playback().is_some());
 }
 
 /// O que está travado se destrava na própria página.

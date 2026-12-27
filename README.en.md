@@ -17,6 +17,7 @@ The image comes from demo mode, with a drawn scene in place of a game.
 - **Sound:** system and microphone, mixed or on separate tracks, with a noise filter for the microphone.
 - **FPS:** a counter in the corner. Windows only allows counting the game's frames for administrators or members of the Performance Log Users group. For other accounts, the number comes from the capture and only shows with Replay or recording on.
 - **NVIDIA driver:** tells you when a new one is out. It only downloads and opens the installer if you ask.
+- **Updates:** a new Rewindeck version downloads on its own and shows above the version number in the window. One click closes, installs and reopens it as it was.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -30,7 +31,8 @@ Each one can be changed, even to a single key such as End.
 
 ## Known limits
 
-- There is no ready-made download. You have to build it.
+- It only records on Windows. There is no Linux version yet: there, the program only opens in demo mode, built from source.
+- Updating closes the program for a few seconds, and Replay loses the minutes it kept.
 - One monitor is recorded at a time: the main one, or the one you pick in Settings. If it changes during a recording, that recording ends and a new one starts on the new monitor.
 - Changing the NVIDIA driver may turn NvFBC off. The Diagnostics page shows this and has a button to turn it on, which restarts the graphics card.
 - Protected video, such as DRM streaming, comes out black. The app warns you and keeps recording the rest.
@@ -38,6 +40,13 @@ Each one can be changed, even to a single key such as End.
 - In a video recorded on an NVIDIA card and opened in full screen, the Windows clock looked faded. The cause has not been found yet.
 - The interface is available in Portuguese and English. The installer and some errors, such as the ones from the driver check, are only in Portuguese.
 - Real hardware tests ran on a single PC: Windows 11, i7-13700K, RTX 5070 Ti and one 1920 × 1080 monitor. Not yet tested there: HDR, changing the monitor resolution while recording, and the overlay on an exclusive fullscreen game.
+
+## Download
+
+- **Windows:** [Rewindeck-setup.exe](https://github.com/edsuuu/rewindeck/releases/latest/download/Rewindeck-setup.exe), from the [latest release](https://github.com/edsuuu/rewindeck/releases/latest). It is not signed, so Windows may say it does not know the program: under "More info", choose "Run anyway".
+- **Linux:** not available yet.
+
+[GitHub Actions](.github/workflows/ci.yml) builds and publishes the installer for each new version.
 
 ## Requirements
 
@@ -77,7 +86,10 @@ The website test lives in [`site-tests/`](site-tests/README.md).
 
 ## Privacy
 
-Videos, settings and logs stay on your computer. There is no account and no telemetry. The only connection is the driver check, on PCs with an NVIDIA card: 2 minutes after opening and every 6 hours, sending the card model, the Windows version (10 or 11) and the language. There is no setting to turn it off today.
+Videos, settings and logs stay on your computer. There is no account and no telemetry. The program only uses the internet for two checks, and there is no setting to turn them off today:
+
+- **New Rewindeck version:** 1 minute after opening and every hour, in this repository's releases. Nothing about you or the computer goes in the request. The installed version downloads the new one and only keeps it if the SHA-256 is the one GitHub published.
+- **Driver:** only on PCs with an NVIDIA card, 2 minutes after opening and every 6 hours, sending the card model, the Windows version (10 or 11) and the language.
 
 ## Layout
 
@@ -87,6 +99,7 @@ Videos, settings and logs stay on your computer. There is no account and no tele
 | `crates/engine` | Recording, Replay, MP4 and trimming |
 | `crates/win` | Capture, sound and encoding on Windows |
 | `crates/driver` | Finding, downloading and checking the NVIDIA driver |
+| `crates/update` | Finding, downloading and checking new Rewindeck versions |
 | `crates/ui` | Drawing of the overlay and the window |
 | `crates/app` | The `rewindeck` program |
 | `crates/cli` | The `rewindeck-cli` program, to record and diagnose from a terminal |

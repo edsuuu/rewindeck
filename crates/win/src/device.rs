@@ -1,5 +1,7 @@
 //! Placas, monitores e versão do Windows.
 
+use std::path::PathBuf;
+
 use rewindeck_core::contract::Error;
 use windows::{
     Wdk::System::SystemServices::RtlGetVersion,
@@ -17,7 +19,7 @@ use windows::{
         System::{
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-            SystemInformation::OSVERSIONINFOW,
+            SystemInformation::{GetSystemDirectoryW, OSVERSIONINFOW},
         },
     },
     core::{Interface, Owned, w},
@@ -54,6 +56,14 @@ pub fn windows_build() -> u32 {
     // SAFETY: a estrutura é nossa e diz o próprio tamanho. Diferente de `GetVersionEx`, não mente sobre a versão.
     let _ = unsafe { RtlGetVersion(&mut version) };
     version.dwBuildNumber
+}
+
+/// A pasta de sistema, como `C:\Windows\System32`. As variáveis de ambiente também dizem, mas qualquer programa as muda.
+pub fn system_folder() -> PathBuf {
+    let mut buffer = [0; 260];
+    // SAFETY: a saída é nossa, e a função recebe o tamanho dela.
+    let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    PathBuf::from(String::from_utf16_lossy(buffer.get(..length).unwrap_or_default()))
 }
 
 /// Se há processo com um destes nomes de arquivo. A lista do Windows basta: nenhum processo é aberto.

@@ -18,7 +18,7 @@ use crate::{
     scene,
     shell::{
         Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Monitor,
-        Outcome, Playback, Player, Release, STRIP_FRAMES, Severity, Shell, Startup, Video, VideoState,
+        Outcome, Playback, Player, Release, STRIP_FRAMES, Severity, Shell, Startup, UpdateState, Updates, Video, VideoState,
     },
 };
 
@@ -36,6 +36,7 @@ pub struct DemoShell {
     pub driver: DemoDriver,
     pub journal: DemoJournal,
     pub startup: DemoStartup,
+    pub updates: DemoUpdates,
     pub fps: Option<Fps>,
     pub backdrop: Option<TextureId>,
     /// O que a pessoa "escolhe" na janela do sistema.
@@ -56,6 +57,7 @@ impl Default for DemoShell {
             driver: DemoDriver::default(),
             journal: DemoJournal::default(),
             startup: DemoStartup(Some(true)),
+            updates: DemoUpdates::default(),
             fps: Some(Fps { value: 144, source: FpsSource::Events }),
             backdrop: None,
             choice: Some(PathBuf::from("Jogos/Clipes")),
@@ -163,6 +165,32 @@ impl DeskShell for DemoShell {
 
     fn startup(&mut self) -> &mut dyn Startup {
         &mut self.startup
+    }
+
+    fn updates(&mut self) -> &mut dyn Updates {
+        &mut self.updates
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct DemoUpdates {
+    pub state: UpdateState,
+    pub failed: bool,
+    /// Quantas vezes a pessoa mandou atualizar.
+    pub applied: u32,
+}
+
+impl Updates for DemoUpdates {
+    fn state(&self) -> UpdateState {
+        self.state.clone()
+    }
+
+    fn has_failed(&self) -> bool {
+        self.failed
+    }
+
+    fn apply(&mut self) {
+        self.applied += 1;
     }
 }
 

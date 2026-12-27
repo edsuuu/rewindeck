@@ -190,6 +190,18 @@ arquivo trancado, antes de abrir. Nada é instalado sem a pessoa pedir. Uma thre
 de tempos em tempos e guarda a novidade ainda não mostrada, que o `app` tira com
 `take_news`. Com o driver em dia, o instalador baixado é apagado.
 
+## crates/update — a versão nova do Rewindeck
+
+Sem nada do Windows: compila igual no Linux, onde só falta haver o que publicar. `Updater` procura a última release do
+GitHub de hora em hora, numa thread, com o `curl` do sistema. Se ela é mais nova e a cópia veio do instalador, baixa o arquivo
+e só dá o nome final a ele se o SHA-256 for o publicado. O endereço do download é montado aqui, e não lido da resposta. A pasta é
+`update`, junto do programa, em Arquivos de Programas: o que está nela roda como administrador, e só um administrador escreve lá.
+
+O clique no aviso é com o `app` (`update.rs`): ele guarda a seção, o vídeo aberto e o lugar da janela em `volta.json`, abre uma
+cópia do programa como ajudante (`startup.rs`, `update-install`) e fecha. O ajudante espera a trava, roda o instalador em silêncio
+e abre o programa, tenha a troca dado certo ou não. O instalador não é assinado: quem controla as releases controla o que é
+instalado.
+
 ## crates/app — o binário `rewindeck`
 
 Junta ui + engine + win numa janela de sobreposição, com bandeja, atalhos

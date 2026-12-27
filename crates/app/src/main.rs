@@ -27,6 +27,7 @@ mod startup;
 #[cfg(windows)]
 mod system;
 mod tray;
+mod update;
 
 use std::{
     env, fs,
@@ -52,6 +53,9 @@ use rewindeck_ui::{
     demo::{self as mock, DemoDriver, DemoPlayer, DemoStartup},
     theme,
 };
+#[cfg(windows)]
+use rewindeck_update::Curl;
+use rewindeck_update::Updater;
 
 use crate::{
     bridge::{Bridge, Command, Game, Monitor, NewEngine, Setup},
@@ -65,6 +69,7 @@ use crate::{
     rescue::Rescue,
     settings::Settings,
     shell::{AppShell, TurnOnNvFbc},
+    update::{Back, Updates},
 };
 
 const NAME: &str = "Rewindeck";
@@ -301,7 +306,7 @@ fn open_window(
                 rewindeck_win::window::when_monitors_change(move || context.request_repaint_after_for(SETTLING, ViewportId::ROOT));
             }
             let hole = Arc::new(AtomicBool::new(false));
-            let Pieces { new_engine, game, monitor, player, trash, counter, cut, driver, news, startup } =
+            let Pieces { new_engine, game, monitor, player, trash, counter, cut, driver, news, startup, updater } =
                 Pieces::new(demo, hole.clone(), &places, &creation.egui_ctx);
             let wake = creation.egui_ctx.clone();
             let bridge = Bridge::start(Setup {
@@ -335,6 +340,8 @@ fn open_window(
                 bell.unwrap_or_else(|error| tracing::error!("abrir pelo ícone: {error}"));
             }
             let quit = wish.clone();
+            let goodbye = wish.clone();
+            let leave = move || goodbye(Wish::Quit);
             let nvfbc: TurnOnNvFbc = Arc::new(move || {
                 #[cfg(windows)]
                 if !demo {
@@ -345,6 +352,9 @@ fn open_window(
                 let _ = &quit;
                 Err("A demonstração não mexe no driver.".into())
             });
+            // Só depois da trava: antes dela, o programa que fecha ainda está aqui.
+            let (back, updated) = (!demo).then(|| Back::take(&places.local)).flatten().unzip();
+            let updates = Updates::new(updater, open_update, Box::new(leave), places.local.clone(), updated == Some(false));
             let tray = (!demo).then(|| tray(config.look.language, wish));
             let shell = |viewport| AppShell::new(creation, viewport, places.clone(), config.clone(), player(), trash, nvfbc.clone());
             let context = creation.egui_ctx.clone();
@@ -355,6 +365,8 @@ fn open_window(
                 driver,
                 journal: LogJournal::new(places.logs.clone()),
                 startup,
+                updates,
+                back,
                 commands: bridge.sender(),
             });
             Ok(Box::new(App::new(Parts {
@@ -396,6 +408,22 @@ fn tray(language: Language, wish: impl Fn(Wish) + Send + Sync + Clone + 'static)
     tray::new(language, click).map_err(|error| error.to_string())
 }
 
+/// Onde baixar as versões novas: junto do programa, em Arquivos de Programas, onde só um administrador escreve. `None`: esta cópia
+/// não veio do instalador, ou não tem como trocar a si mesma.
+#[cfg(windows)]
+fn update_folder(places: &Places, startup: &dyn Startup) -> Option<PathBuf> {
+    let usual = Places::system().is_some_and(|system| system.local == places.local);
+    let able = usual && startup.is_on().is_some() && rewindeck_win::elevation::is_elevated();
+    able.then(|| env::current_exe().ok().map(|program| program.with_file_name("update"))).flatten()
+}
+
+fn open_update(installer: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    return startup::ask_for_update(installer);
+    #[cfg(not(windows))]
+    Err(format!("{} não se instala sozinho neste sistema.", installer.display()))
+}
+
 /// O que muda entre o computador de verdade e a demonstração.
 struct Pieces {
     new_engine: NewEngine,
@@ -409,6 +437,7 @@ struct Pieces {
     driver: Box<dyn Driver>,
     news: News,
     startup: Box<dyn Startup>,
+    updater: Option<Updater>,
 }
 
 impl Pieces {
@@ -437,6 +466,7 @@ impl Pieces {
             driver: Box::new(DemoDriver { state: available, ..Default::default() }),
             news: Box::new(move || news.take()),
             startup: Box::new(DemoStartup(Some(true))),
+            updater: None,
         }
     }
 
@@ -452,6 +482,16 @@ impl Pieces {
         let center = Arc::new(rewindeck_driver::DriverCenter::new(places.local.join("driver"), move || changed()));
         center.watch();
         let watched = center.clone();
+        let startup: Box<dyn Startup> = match startup::AdminStartup::new() {
+            Ok(startup) => Box::new(startup),
+            Err(error) => {
+                tracing::error!("{error}");
+                Box::new(startup::NoStartup)
+            }
+        };
+        let curl = Curl::windows(&rewindeck_win::device::system_folder());
+        let changed = wake.clone();
+        let updater = Some(Updater::new(update_folder(places, startup.as_ref()), curl, move || changed()));
         Self {
             new_engine: Box::new(system::new_engine),
             game: Arc::new(move || watch.name()),
@@ -462,13 +502,8 @@ impl Pieces {
             cut: system::cut,
             driver: Box::new(driver::Nvidia(center)),
             news: Box::new(move || watched.take_news().map(|release| release.version)),
-            startup: match startup::AdminStartup::new() {
-                Ok(startup) => Box::new(startup),
-                Err(error) => {
-                    tracing::error!("{error}");
-                    Box::new(startup::NoStartup)
-                }
-            },
+            startup,
+            updater,
         }
     }
 }

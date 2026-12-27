@@ -109,6 +109,28 @@ pub trait DeskShell: Shell {
     fn driver(&mut self) -> &mut dyn Driver;
     fn journal(&mut self) -> &mut dyn Journal;
     fn startup(&mut self) -> &mut dyn Startup;
+    fn updates(&mut self) -> &mut dyn Updates;
+}
+
+/// Uma versão nova do Rewindeck, pelo número dela.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateState {
+    #[default]
+    Nothing,
+    /// Esta cópia não se atualiza sozinha.
+    Found(String),
+    Downloading(String),
+    Ready(String),
+    /// O programa está fechando.
+    Installing(String),
+}
+
+pub trait Updates {
+    fn state(&self) -> UpdateState;
+    /// A última tentativa de instalar não deu certo.
+    fn has_failed(&self) -> bool;
+    /// Pronta, fecha o programa, instala e abre de novo como estava. Só encontrada, abre a página dela.
+    fn apply(&mut self);
 }
 
 /// Abrir com o Windows, já como administrador.

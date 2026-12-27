@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.1"
+version = "0.9.2"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ rewindeck-engine = { path = "crates/engine" }
 rewindeck-win = { path = "crates/win" }
 rewindeck-ui = { path = "crates/ui" }
 rewindeck-driver = { path = "crates/driver" }
+rewindeck-update = { path = "crates/update" }
 
 clap = { version = "=4.6.10", features = ["derive"] }
 directories = "=6.0.0"
@@ -28,6 +29,7 @@ png = "=0.18.1"
 rfd = "=0.18.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+sha2 = "=0.11.3"
 thiserror = "=2.0.24"
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "tracing-log"] }
@@ -41,7 +43,6 @@ winit = { version = "=0.30.13", default-features = false }
 
 # só em teste
 egui_kittest = { version = "=0.38.1", features = ["snapshot", "wgpu"] }
-sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 
 [workspace.lints.clippy]

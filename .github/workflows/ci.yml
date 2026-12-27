@@ -36,6 +36,23 @@ jobs:
       - name: Gravar com cada codificador
         shell: pwsh
         run: ./scripts/ci-windows.ps1
+      # A imagem não traz o NSIS.
+      - run: choco install nsis --no-progress --yes
+      - name: Instalador
+        shell: pwsh
+        # O target guardado de outra vez pode trazer o instalador da versão anterior.
+        run: |
+          Remove-Item target/Rewindeck-setup-*.exe
+          ./installer/build.ps1 -NoBuild
+      - name: Trocar a versão instalada
+        shell: pwsh
+        run: ./scripts/update-windows.ps1 (Get-Item target/Rewindeck-setup-*.exe).FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rewindeck-setup
+          retention-days: 7
+          if-no-files-found: error
+          path: target/Rewindeck-setup-*.exe
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -48,3 +65,33 @@ jobs:
             proof/*.mp4
             proof/diagnose/*
             proof/report.md
+
+  # Mudou a versão no Cargo.toml, sai uma release. O texto dela é o do commit.
+  release:
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: rewindeck-setup
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "a $version já está publicada"
+            exit 0
+          fi
+          # O programa procura o nome com a versão. O link da página é o sem ela.
+          cp "Rewindeck-setup-$version.exe" Rewindeck-setup.exe
+          {
+            git log -1 --format=%b
+            echo
+            echo '**Windows:** baixe e abra o `Rewindeck-setup.exe`. Ele não é assinado: se o Windows avisar que não conhece o programa, escolha "Mais informações" e "Executar assim mesmo". Quem já tem o Rewindeck 0.9.2 ou mais novo recebe a atualização sozinho.'
+            echo
+            echo '**Linux:** ainda não disponível.'
+          } > notas.md
+          gh release create "v$version" "Rewindeck-setup-$version.exe" Rewindeck-setup.exe --target "$GITHUB_SHA" --title "Rewindeck $version" --notes-file notas.md

@@ -3397,7 +3397,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rewindeck"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "directories",
@@ -3408,6 +3408,7 @@ dependencies = [
  "rewindeck-driver",
  "rewindeck-engine",
  "rewindeck-ui",
+ "rewindeck-update",
  "rewindeck-win",
  "rfd",
  "serde_json",
@@ -3422,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "rewindeck-cli"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "rewindeck-core",
@@ -3435,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "rewindeck-core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -3443,7 +3444,7 @@ dependencies = [
 
 [[package]]
 name = "rewindeck-driver"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -3454,7 +3455,7 @@ dependencies = [
 
 [[package]]
 name = "rewindeck-engine"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "fs4",
  "mp4-atom",
@@ -3467,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "rewindeck-ui"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "clap",
  "eframe",
@@ -3478,8 +3479,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rewindeck-update"
+version = "0.9.2"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tracing",
+]
+
+[[package]]
 name = "rewindeck-win"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "png",
  "rewindeck-core",

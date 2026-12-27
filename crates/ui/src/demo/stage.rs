@@ -13,7 +13,7 @@ use rewindeck_core::{
 };
 
 use super::{DemoLibrary, DemoShell, idle, installed, many_videos, monitor, on_nvidia, release, running, videos};
-use crate::{Desk, DriverState, Export, Notices, Page, Screen, Section, Shell, VideoState, badges, draw_badge, scene};
+use crate::{Desk, DriverState, Export, Notices, Page, Screen, Section, Shell, UpdateState, VideoState, badges, draw_badge, scene};
 
 static SCENE: LazyLock<Arc<ColorImage>> = LazyLock::new(|| Arc::new(scene::draw([960, 540], 4.0)));
 
@@ -69,6 +69,12 @@ impl Stage {
     fn driver(name: &'static str, state: DriverState) -> Self {
         let mut stage = Self::desk(name, Section::Driver, idle());
         stage.shell.driver.state = state;
+        stage
+    }
+
+    fn update(name: &'static str, state: UpdateState, failed: bool, snapshot: Snapshot) -> Self {
+        let mut stage = Self::desk(name, Section::Settings(Page::Recording), snapshot);
+        (stage.shell.updates.state, stage.shell.updates.failed) = (state, failed);
         stage
     }
 
@@ -210,6 +216,12 @@ pub fn stages() -> Vec<Stage> {
         Stage::desk("janela-logs-recado", Section::Logs, idle()).press(none, Key::Tab, 21).press(none, Key::Enter, 1),
         Stage::desk("janela-logs-ingles", Section::Logs, idle()).configured(english),
         Stage::desk("janela-ingles", Section::Gallery, idle()).configured(english),
+        Stage::update("janela-atualizacao", UpdateState::Ready("0.10.12".into()), false, idle()),
+        Stage::update("janela-atualizacao-ingles", UpdateState::Ready("0.10.12".into()), false, idle()).configured(english),
+        Stage::update("janela-atualizacao-gravando", UpdateState::Ready("0.10.12".into()), false, running(Same)),
+        Stage::update("janela-atualizacao-falhou", UpdateState::Ready("0.10.12".into()), true, idle()),
+        Stage::update("janela-atualizacao-baixando", UpdateState::Downloading("0.10.12".into()), false, idle()),
+        Stage::update("janela-atualizacao-sem-instalador", UpdateState::Found("0.10.12".into()), false, idle()),
         Stage::new("jogo-replay-salvo", Show::Game(Some(notices().swap_remove(2))), running(Same)),
         Stage::new("jogo-indicadores", Show::Game(None), Snapshot { replay: None, ..running(Same) })
             .configured(|config| config.indicators.fps = Some(Corner::TopRight)),

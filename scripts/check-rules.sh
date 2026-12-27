@@ -35,12 +35,12 @@ echo "$names" | while read -r name; do
 done
 if git log --format=%ae%n%ce | grep -v '@users\.noreply\.github\.com$'; then fail "e-mail de verdade em commit"; fi
 
-# Nada sai do computador: nem crate de rede na árvore, nem chamada direta no código.
+# Rede só em dois lugares: o driver da NVIDIA, em crates/driver, e o curl do sistema, em crates/update.
 network='^(async-std|attohttpc|curl|curl-sys|h2|hyper|hyper-util|isahc|mio|minreq|native-tls|openssl|openssl-sys|quinn|reqwest|rustls|schannel|smol|socket2|surf|tokio|tungstenite|ureq|webbrowser|websocket)$'
 for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
   tree=$(cargo tree --locked --workspace --edges normal,build --target "$target" --prefix none --format '{p}')
   if echo "$tree" | cut -d ' ' -f 1 | sort -u | grep -E "$network"; then fail "crate de rede em $target"; fi
 done
-if grep -rnE 'std::net|TcpStream|UdpSocket|Win32_Networking|WinHttp|WinInet' crates; then fail "rede chamada no código"; fi
+if grep -rnE --exclude-dir=driver 'std::net|TcpStream|UdpSocket|Win32_Networking|WinHttp|WinInet' crates; then fail "rede chamada no código"; fi
 
 echo "regras: ok"

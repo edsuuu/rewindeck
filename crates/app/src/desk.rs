@@ -17,7 +17,14 @@ use rewindeck_ui::{
     Startup,
 };
 
-use crate::{bridge::Command, clips::ClipMaker, icon::AppIcon, journal::LogJournal, shell::AppShell};
+use crate::{
+    bridge::Command,
+    clips::ClipMaker,
+    icon::AppIcon,
+    journal::LogJournal,
+    shell::AppShell,
+    update::{Back, Updates},
+};
 
 /// A sobreposição tem outro título: as funções do Windows acham as janelas por ele.
 pub const TITLE: &str = "Rewindeck";
@@ -46,6 +53,9 @@ pub struct Parts {
     pub driver: Box<dyn Driver>,
     pub journal: LogJournal,
     pub startup: Box<dyn Startup>,
+    pub updates: Updates,
+    /// Como a janela estava antes de uma atualização.
+    pub back: Option<Back>,
     pub commands: Sender<Command>,
 }
 
@@ -54,12 +64,13 @@ pub struct DeskWindow;
 
 impl DeskWindow {
     pub fn new(parts: Parts) -> Self {
-        let Parts { shell, maker, driver, journal, startup, commands } = parts;
-        let shell = ProgramShell { base: shell, maker, driver, journal, startup };
+        let Parts { shell, maker, driver, journal, startup, updates, back, commands } = parts;
+        let shell = ProgramShell { base: shell, maker, driver, journal, startup, updates };
         let room = Room {
             desk: Desk::default(),
             shell,
             commands,
+            back,
             open: false,
             hidden_frames: 0,
             focused: false,
@@ -100,9 +111,19 @@ impl DeskWindow {
         send(ViewportCommand::OuterPosition(monitor.center() - Desk::COMFORTABLE / 2.0));
     }
 
+    /// Se a janela tem de voltar sozinha, porque estava aberta quando o programa fechou para se atualizar.
+    pub fn comes_back(&self) -> bool {
+        self.with(|room| room.back.is_some())
+    }
+
     /// Mostra e traz para a frente, nesta seção ou na que estava.
     pub fn open(&self, ctx: &Context, section: Option<Section>) {
-        self.with(|room| {
+        let back = self.with(|room| {
+            let back = room.back.take();
+            if let Some(back) = &back {
+                room.desk.show(back.section);
+                back.video.iter().for_each(|video| room.desk.show_video(video.clone()));
+            }
             if let Some(section) = section {
                 room.desk.show(section);
             }
@@ -113,7 +134,18 @@ impl DeskWindow {
                 rewindeck_win::window::cloak(TITLE, true);
                 room.shell.reload();
             }
+            back
         });
+        if let Some(back) = back {
+            let send = |command| ctx.send_viewport_cmd_to(viewport(), command);
+            match back.place {
+                Some(place) => {
+                    send(ViewportCommand::InnerSize(place.size()));
+                    send(ViewportCommand::OuterPosition(place.min));
+                }
+                None => send(ViewportCommand::Maximized(true)),
+            }
+        }
         for command in [ViewportCommand::Visible(true), ViewportCommand::Minimized(false), ViewportCommand::Focus] {
             ctx.send_viewport_cmd_to(viewport(), command);
         }
@@ -156,6 +188,7 @@ struct Room {
     desk: Desk,
     shell: ProgramShell,
     commands: Sender<Command>,
+    back: Option<Back>,
     open: bool,
     /// Quadros que faltam pintar antes de a janela aparecer.
     hidden_frames: u32,
@@ -195,6 +228,9 @@ impl Room {
                 // A thread do motor vive mais que esta janela.
                 let _ = self.commands.send(Command::Request(request));
             }
+            if self.shell.updates.take_asked() {
+                self.shell.updates.install(&self.now(&ctx));
+            }
         }
         if self.hidden_frames > 0 {
             self.hidden_frames -= 1;
@@ -209,6 +245,16 @@ impl Room {
             self.reported = now;
             ctx.request_repaint_of(ViewportId::ROOT);
         }
+    }
+
+    /// Como a janela está agora.
+    fn now(&self, ctx: &Context) -> Back {
+        let place = ctx.input(|input| {
+            let window = input.viewport();
+            let place = window.outer_rect.zip(window.inner_rect).map(|(outer, inner)| Rect::from_min_size(outer.min, inner.size()));
+            place.filter(|_| window.maximized != Some(true))
+        });
+        Back { section: self.desk.section(), video: self.desk.video().map(Path::to_path_buf), place }
     }
 
     fn focus(&mut self, focused: bool) {
@@ -245,6 +291,7 @@ struct ProgramShell {
     driver: Box<dyn Driver>,
     journal: LogJournal,
     startup: Box<dyn Startup>,
+    updates: Updates,
 }
 
 impl Shell for ProgramShell {
@@ -312,5 +359,9 @@ impl DeskShell for ProgramShell {
 
     fn startup(&mut self) -> &mut dyn Startup {
         self.startup.as_mut()
+    }
+
+    fn updates(&mut self) -> &mut dyn rewindeck_ui::Updates {
+        &mut self.updates
     }
 }

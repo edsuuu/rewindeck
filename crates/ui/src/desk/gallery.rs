@@ -1,6 +1,6 @@
 //! A grade de vídeos, e o que se faz com um arquivo inteiro: abrir, renomear e excluir.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::{Align2, Color32, Key, Rect, ScrollArea, UiBuilder, accesskit::Role, pos2, scroll_area::ScrollBarVisibility, vec2};
 use rewindeck_core::text::Language;
@@ -81,6 +81,14 @@ pub(super) struct Gallery {
 impl Gallery {
     pub fn is_asking(&self) -> bool {
         self.asking.is_some()
+    }
+
+    pub fn video(&self) -> Option<&Path> {
+        self.opened.as_ref().map(Editor::path)
+    }
+
+    pub fn show(&mut self, video: PathBuf) {
+        self.opened = Some(Editor::new(video));
     }
 
     pub fn leave(&mut self, shell: &mut dyn DeskShell) {

@@ -28,6 +28,6 @@ pub use notices::{NOTICE, NoticeLayout, Notices, notice_text};
 pub use screen::{Page, Screen};
 pub use shell::{
     Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Monitor, Outcome,
-    Playback, Player, Release, STRIP_FRAMES, Severity, Shape, Shell, Startup, Video, VideoState,
+    Playback, Player, Release, STRIP_FRAMES, Severity, Shape, Shell, Startup, UpdateState, Updates, Video, VideoState,
 };
 pub use toast::{TOAST, Toast, ToastClick};

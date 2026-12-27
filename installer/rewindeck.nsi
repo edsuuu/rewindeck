@@ -149,6 +149,8 @@ Section "Uninstall"
   ExecWait '"$INSTDIR\${EXE}" startup-remove'
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\uninstall.exe"
+  ; Onde o programa baixa as versões novas.
+  RMDir /r "$INSTDIR\update"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   RMDir "$INSTDIR"

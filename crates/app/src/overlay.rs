@@ -145,8 +145,8 @@ impl App {
         if parts.frames_left.is_none() {
             screen.close();
         }
-        // Sem atalho nem bandeja, a demonstração não teria por onde abrir a janela.
-        let wanted_desk = parts.demo.then_some(None);
+        // Sem atalho nem bandeja, a demonstração não teria por onde abrir a janela. E quem se atualizou volta como estava.
+        let wanted_desk = (parts.demo || parts.desk.comes_back()).then_some(None);
         let started = snapshot.config.hotkeys.get(&Action::Overlay).map(|combo| Notice::Started { combo: combo.clone() });
         let notice_demo = parts.notice_demo.then(NoticeDemo::default);
         let mut app = Self {

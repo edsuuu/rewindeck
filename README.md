@@ -17,6 +17,7 @@ A imagem vem do modo de demonstração, com uma cena desenhada no lugar do jogo.
 - **Som:** sistema e microfone, juntos ou em trilhas separadas, com filtro de ruído no microfone.
 - **FPS:** um contador no canto. O Windows só deixa contar os quadros do jogo para administrador ou para quem está no grupo de log de desempenho. Nas outras contas, o número vem da captura e só aparece com o Replay ou a gravação ligados.
 - **Driver NVIDIA:** avisa quando sai um novo. Só baixa e abre o instalador se você pedir.
+- **Atualização:** a versão nova do Rewindeck é baixada sozinha e aparece em cima do número da versão, na janela. Um clique fecha, instala e abre de novo como estava.
 
 | Atalho padrão | Ação |
 | --- | --- |
@@ -30,7 +31,8 @@ Cada um pode ser trocado, inclusive por uma tecla sozinha, como End.
 
 ## Limites conhecidos
 
-- Não há versão pronta para baixar. É preciso compilar.
+- Só grava no Windows. Ainda não há versão para Linux: lá o programa só abre em demonstração, compilado da fonte.
+- Atualizar fecha o programa por alguns segundos, e o Replay perde os minutos guardados.
 - Um monitor é gravado por vez: o principal, ou o que você escolher nas Configurações. Se ele mudar durante uma gravação, ela termina e outra começa no novo.
 - Trocar o driver da NVIDIA pode desligar o NvFBC. O Diagnóstico mostra isso e tem o botão para ligar, que reinicia a placa de vídeo.
 - Vídeo protegido, como streaming com DRM, sai preto. O programa avisa e continua gravando o resto.
@@ -38,6 +40,13 @@ Cada um pode ser trocado, inclusive por uma tecla sozinha, como End.
 - Num vídeo gravado em placa NVIDIA e aberto em tela cheia, o relógio do Windows apareceu apagado. A causa ainda não foi encontrada.
 - A interface está em português e inglês. O instalador e alguns erros, como os da busca de driver, estão só em português.
 - Os testes em computador de verdade foram feitos num PC só: Windows 11, i7-13700K, RTX 5070 Ti e um monitor de 1920 × 1080. Ali ainda não foram testados HDR, mudar a resolução do monitor durante a gravação e a sobreposição em jogo de tela cheia exclusiva.
+
+## Baixar
+
+- **Windows:** [Rewindeck-setup.exe](https://github.com/edsuuu/rewindeck/releases/latest/download/Rewindeck-setup.exe), na [última versão publicada](https://github.com/edsuuu/rewindeck/releases/latest). Ele não é assinado, então o Windows pode avisar que não conhece o programa: em "Mais informações", escolha "Executar assim mesmo".
+- **Linux:** ainda não disponível.
+
+Quem compila e publica o instalador é o [GitHub Actions](.github/workflows/ci.yml), a cada versão nova.
 
 ## Requisitos
 
@@ -77,7 +86,10 @@ O teste da página fica em [`site-tests/`](site-tests/README.md).
 
 ## Privacidade
 
-Vídeos, ajustes e registro ficam no computador. Não há conta nem telemetria. A única conexão é a busca de driver, em PC com placa NVIDIA: 2 minutos depois de abrir e a cada 6 horas, com o modelo da placa, a versão do Windows (10 ou 11) e o idioma. Hoje não há ajuste para desligá-la.
+Vídeos, ajustes e registro ficam no computador. Não há conta nem telemetria. O programa só usa a internet para duas buscas, e hoje não há ajuste para desligá-las:
+
+- **Versão nova do Rewindeck:** 1 minuto depois de abrir e a cada hora, nas releases deste repositório. Nada sobre você ou o computador vai no pedido. Na versão instalada, a nova é baixada e só fica se o SHA-256 for o que o GitHub publicou.
+- **Driver:** só em PC com placa NVIDIA, 2 minutos depois de abrir e a cada 6 horas, com o modelo da placa, a versão do Windows (10 ou 11) e o idioma.
 
 ## Estrutura
 
@@ -87,6 +99,7 @@ Vídeos, ajustes e registro ficam no computador. Não há conta nem telemetria. 
 | `crates/engine` | Gravação, Replay, MP4 e corte |
 | `crates/win` | Captura, som e codificação no Windows |
 | `crates/driver` | Busca, download e conferência do driver NVIDIA |
+| `crates/update` | Busca, download e conferência das versões novas do Rewindeck |
 | `crates/ui` | Desenho da sobreposição e da janela |
 | `crates/app` | O programa `rewindeck` |
 | `crates/cli` | O programa `rewindeck-cli`, para gravar e diagnosticar pelo terminal |

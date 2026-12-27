@@ -8,6 +8,8 @@ mod pieces;
 mod settings;
 mod sheet;
 
+use std::path::{Path, PathBuf};
+
 use egui::{Align2, Id, Rect, Ui, accesskit::Role, pos2, vec2};
 use rewindeck_core::{
     contract::{Request, Snapshot},
@@ -18,7 +20,7 @@ use crate::{
     icons,
     kit::{Kit, State},
     screen::Page,
-    shell::{DeskShell, DriverState},
+    shell::{DeskShell, DriverState, Export, UpdateState},
     theme::{self, bold, regular},
 };
 use driver::DriverPage;
@@ -42,6 +44,16 @@ pub enum Section {
 impl Section {
     const SETTINGS: [Page; 8] =
         [Page::Monitor, Page::Recording, Page::Audio, Page::Hotkeys, Page::Indicators, Page::Folders, Page::Preferences, Page::Diagnostics];
+
+    /// Para guardar em arquivo e achar de novo com [`Self::named`].
+    pub fn name(self) -> String {
+        format!("{self:?}")
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let mut all = [Self::Gallery, Self::Driver, Self::Logs].into_iter().chain(Self::SETTINGS.map(Self::Settings));
+        all.find(|section| section.name() == name)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +83,17 @@ impl Desk {
             self.settings.leave();
             self.section = section;
         }
+    }
+
+    /// O vídeo aberto no editor.
+    pub fn video(&self) -> Option<&Path> {
+        self.gallery.video()
+    }
+
+    /// Abre este vídeo no editor assim que a pasta terminar de ser lida.
+    pub fn show_video(&mut self, video: PathBuf) {
+        self.show(Section::Gallery);
+        self.gallery.show(video);
     }
 
     /// Solta o que estiver aberto: arquivo preso no tocador não pode ser apagado, e atalho esperando tecla desliga os outros.
@@ -107,7 +130,7 @@ impl Desk {
         };
         let driver = shell.driver().state();
         let mut kit = Kit { ui, language, page: "desk", focus: &mut focus };
-        kit.locked(asking, |kit| self.sidebar(kit, window, &driver));
+        kit.locked(asking, |kit| self.sidebar(kit, window, &driver, snapshot, shell));
 
         let content = Rect::from_min_max(pos2(window.left() + SIDEBAR + MARGIN, window.top() + MARGIN), window.max - vec2(MARGIN, MARGIN));
         let mut requests = Vec::new();
@@ -142,7 +165,7 @@ impl Desk {
         }
     }
 
-    fn sidebar(&mut self, kit: &mut Kit, window: Rect, driver: &DriverState) {
+    fn sidebar(&mut self, kit: &mut Kit, window: Rect, driver: &DriverState, snapshot: &Snapshot, shell: &mut dyn DeskShell) {
         let bar = Rect::from_min_size(window.min, vec2(SIDEBAR, window.height()));
         kit.fill(bar, theme::SIDEBAR);
         let symbol = Rect::from_min_size(bar.min + vec2(18.0, 18.0), vec2(36.0, 36.0));
@@ -172,6 +195,7 @@ impl Desk {
         self.item(kit, bar, below, Section::Logs, icons::LIST, kit.t("Logs", "Logs"), false);
         let version = Rect::from_min_size(bar.left_bottom() + vec2(18.0, -40.0), vec2(180.0, 24.0));
         kit.text(version, Align2::LEFT_CENTER, concat!("v", env!("CARGO_PKG_VERSION")), regular(13.0), theme::MUTED);
+        update(kit, bar, snapshot, shell);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -199,4 +223,38 @@ impl Desk {
             kit.ui.ctx().request_repaint();
         }
     }
+}
+
+/// O aviso de versão nova, em cima do número da versão. Clicar nele atualiza.
+fn update(kit: &mut Kit, bar: Rect, snapshot: &Snapshot, shell: &mut dyn DeskShell) {
+    let busy = snapshot.recording.is_some();
+    let exporting = matches!(shell.exporter().state(), Export::Working(_));
+    let updates = shell.updates();
+    let failed = updates.has_failed();
+    let (version, help, ready) = match updates.state() {
+        UpdateState::Nothing => return,
+        UpdateState::Found(version) => (version, kit.t("Clique para baixar", "Click to download"), true),
+        UpdateState::Downloading(version) => (version, kit.t("Baixando…", "Downloading…"), false),
+        UpdateState::Installing(version) => (version, kit.t("Atualizando…", "Updating…"), false),
+        UpdateState::Ready(version) if busy => (version, kit.t("Pare a gravação para atualizar", "Stop recording to update"), false),
+        UpdateState::Ready(version) if exporting => (version, kit.t("Espere o clipe ficar pronto", "Wait for the clip to finish"), false),
+        UpdateState::Ready(version) if failed => (version, kit.t("Não deu certo. Tentar de novo", "It didn't work. Try again"), true),
+        UpdateState::Ready(version) => (version, kit.t("Clique para atualizar", "Click to update"), true),
+    };
+    let name = format!("{} v{version}", kit.t("Atualização nova", "New update"));
+    let rect = Rect::from_min_size(bar.left_bottom() - vec2(0.0, 108.0), vec2(SIDEBAR, 60.0));
+    kit.locked(!ready, |kit| {
+        let response = kit.control("update", &name, rect, Role::Button, State::default());
+        let amount = crate::motion::hover(kit.ui, &response, "update-hover");
+        kit.fill(rect, theme::BUTTON.gamma_multiply(0.6 + amount * 0.4));
+        kit.fill(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), theme::ACCENT);
+        let line = |top: f32| Rect::from_min_size(rect.min + vec2(18.0, top), vec2(SIDEBAR - 26.0, 22.0));
+        kit.paint(line(9.0), Align2::LEFT_CENTER, &name, bold(14.0), theme::TEXT);
+        kit.text(line(30.0), Align2::LEFT_CENTER, help, regular(12.0), if ready { theme::ACCENT } else { theme::MUTED });
+        kit.ring(&response);
+        if response.clicked() {
+            shell.updates().apply();
+            kit.ui.ctx().request_repaint();
+        }
+    });
 }

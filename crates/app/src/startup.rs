@@ -2,7 +2,8 @@
 
 use std::{
     env,
-    path::PathBuf,
+    fs::{self, File},
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -39,6 +40,9 @@ pub enum Errand {
     /// Liga o NvFBC no driver, o que reinicia a placa de vídeo, e abre o programa de novo
     #[command(hide = true)]
     NvfbcOn,
+    /// Espera o programa fechar, roda o instalador baixado e abre o programa de novo. Quem chama é a atualização
+    #[command(hide = true)]
+    UpdateInstall,
 }
 
 impl Errand {
@@ -52,6 +56,7 @@ impl Errand {
             Self::StartupInstall => AdminStartup::new()?.install(),
             Self::StartupRemove => AdminStartup::new()?.remove(),
             Self::NvfbcOn => turn_on_nvfbc(),
+            Self::UpdateInstall => install_update(),
         }
     }
 }
@@ -132,18 +137,21 @@ pub fn ask_for_nvfbc() -> Outcome {
     run_as_admin(&program, "nvfbc-on")
 }
 
-fn turn_on_nvfbc() -> Result<(), String> {
+/// Espera o programa fechar e segura a trava dele. `None`: não fechou a tempo.
+fn wait_for_exit() -> Result<Option<File>, String> {
     let places = Places::system().ok_or("O Windows não disse onde fica a pasta desta pessoa.")?;
     let since = Instant::now();
-    let only = loop {
+    while since.elapsed() < CLOSING {
         if let Some(only) = only_instance(&places.local)? {
-            break only;
-        }
-        if since.elapsed() > CLOSING {
-            return Err("O Rewindeck não fechou a tempo, e o NvFBC continua desligado.".into());
+            return Ok(Some(only));
         }
         thread::sleep(PAUSE);
-    };
+    }
+    Ok(None)
+}
+
+fn turn_on_nvfbc() -> Result<(), String> {
+    let only = wait_for_exit()?.ok_or("O Rewindeck não fechou a tempo, e o NvFBC continua desligado.")?;
     let turned = NvFbcDriver::load().and_then(|driver| driver.turn_on());
     thread::sleep(RESTARTING);
     drop(only);
@@ -151,6 +159,49 @@ fn turn_on_nvfbc() -> Result<(), String> {
     let opened = Command::new(program).arg(FROM_TASK).spawn();
     turned.map_err(|error| format!("O driver não ligou o NvFBC: {error}"))?;
     opened.map(drop).map_err(|error| format!("O Rewindeck não abriu de novo: {error}"))
+}
+
+/// Põe ao lado do instalador uma cópia deste programa, que é quem faz a troca. Quem chama fecha o programa em seguida.
+pub fn ask_for_update(installer: &Path) -> Outcome {
+    let program = env::current_exe().map_err(|error| error.to_string())?;
+    // O programa em uso não pode ser trocado, e a cópia dele pode ficar aberta.
+    let helper = installer.with_file_name(program.file_name().unwrap_or_default());
+    fs::copy(program, &helper).map_err(|error| format!("O ajudante não foi copiado: {error}"))?;
+    Command::new(helper).arg("update-install").spawn().map(drop).map_err(|error| format!("O ajudante não abriu: {error}"))
+}
+
+/// Roda na cópia. Com ou sem a versão nova, o programa volta a abrir.
+fn install_update() -> Result<(), String> {
+    let helper = env::current_exe().map_err(|error| error.to_string())?;
+    let folder = helper.parent().ok_or("O ajudante está fora do lugar.")?;
+    let program = folder.parent().ok_or("O ajudante está fora do lugar.")?.join(helper.file_name().unwrap_or_default());
+    let only = wait_for_exit()?.ok_or("O Rewindeck não fechou a tempo.")?;
+    let installed = run_installer(folder);
+    drop(only);
+    let opened = Command::new(program).arg(FROM_TASK).spawn();
+    installed?;
+    opened.map(drop).map_err(|error| format!("O Rewindeck não abriu de novo: {error}"))
+}
+
+/// A pasta tem um instalador só.
+fn run_installer(folder: &Path) -> Result<(), String> {
+    /// O programa ainda está aberto.
+    const BUSY: i32 = 2;
+    /// Instalou, mas a tarefa que abre o programa com o Windows ficou como estava.
+    const NO_TASK: i32 = 4;
+    let files = fs::read_dir(folder).map_err(|error| error.to_string())?.flatten().map(|entry| entry.path());
+    let is_installer = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("Rewindeck-setup-"));
+    let installer = files.into_iter().find(is_installer).ok_or("O instalador sumiu.")?;
+    let since = Instant::now();
+    loop {
+        let result = Command::new(&installer).arg("/S").status().map_err(|error| format!("O instalador não abriu: {error}"))?;
+        match result.code() {
+            Some(0 | NO_TASK) => return Ok(()),
+            // A trava sai um instante antes de o programa acabar.
+            Some(BUSY) if since.elapsed() < CLOSING => thread::sleep(PAUSE),
+            code => return Err(format!("O instalador parou com o código {code:?}.")),
+        }
+    }
 }
 
 /// Sem saber onde está o programa, não há o que ligar.
