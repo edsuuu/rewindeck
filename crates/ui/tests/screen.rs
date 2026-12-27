@@ -1,7 +1,10 @@
 //! Percorre todas as telas em todos os estados, com o motor simulado.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 use egui::{Key, Modifiers, Rect, accesskit::Role, pos2, vec2};
 use egui_kittest::{
@@ -27,6 +30,13 @@ use rewindeck_ui::{
 
 /// O verde do destaque, como sai na imagem.
 const ACCENT: [u8; 3] = [0x76, 0xB9, 0x00];
+
+/// Um teste por vez desenha de verdade: no CI, em máquina recém-ligada, o driver por software do Windows às vezes cai quando dois
+/// o usam juntos. A guarda vem antes do `Harness`, para sair depois dele.
+fn painting() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct World {
     stand: Stand,
@@ -195,6 +205,7 @@ fn the_layout_matches_the_study() {
 /// A barra e as faixas não são controles: a prova delas é a cor dos pixels.
 #[test]
 fn bars_and_panels_are_painted_where_the_study_says() {
+    let _painting = painting();
     let mut harness = Harness::builder().with_size(theme::DESIGN).with_context_setup(theme::install).wgpu().build_ui_state(
         |ui, world: &mut World| drop(world.stand.draw(ui)),
         World { stand: Stand::new(Stage::screen("teste", Page::Recording, idle())), requests: Vec::new() },
@@ -1034,6 +1045,7 @@ fn diagnostics_switch_the_method() {
 /// Critério 29: entrada em dois tempos, que "Reduzir movimento" pula.
 #[test]
 fn notices_enter_in_two_steps_unless_motion_is_reduced() {
+    let _painting = painting();
     let render = |reduce_motion: bool, steps: usize| {
         let mut stage = stages().into_iter().find(|stage| stage.name == "avisos").unwrap();
         stage.snapshot.config.look.reduce_motion = reduce_motion;
@@ -1061,6 +1073,7 @@ fn notices_enter_in_two_steps_unless_motion_is_reduced() {
 
 #[test]
 fn large_notices_flip_in_depth_with_readable_text_offscreen() {
+    let _painting = painting();
     use rewindeck_core::contract::{Look, Notice};
     use rewindeck_ui::{NoticeLayout, Notices};
 
