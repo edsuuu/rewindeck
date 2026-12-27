@@ -8,7 +8,7 @@ use std::{
 use eframe::egui::ColorImage;
 use rewindeck_core::{
     black::Limits,
-    contract::{Config, Error, Notice, Tick, Track},
+    contract::{Config, Error, MonitorChoice, Notice, Tick, Track},
 };
 use rewindeck_engine::{
     session::{Engine, Parts, Sound},
@@ -19,6 +19,8 @@ use rewindeck_win::{
     assemble::{self, EncoderChoice},
     audio::DefaultDevice,
     clock::SystemClock,
+    device,
+    display::{self, Display},
     encode::Settings,
     export::{self, Export},
     fps::PresentCounter,
@@ -32,12 +34,22 @@ use crate::{
     overlay::Counter,
 };
 
+/// O que a pessoa escolheu, se está ligado. Sem ele, vale o principal.
+pub fn chosen_monitor(choice: Option<&MonitorChoice>) -> Option<Display> {
+    display::find(&choice?.id)
+}
+
+/// O nome e o tamanho do monitor que se grava.
+pub fn filmed_monitor(choice: Option<&MonitorChoice>) -> Option<(String, (u32, u32))> {
+    chosen_monitor(choice).map(|display| (display.name, display.size)).or_else(device::primary)
+}
+
 /// Roda na thread do motor, que não é a da janela.
 pub fn new_engine(config: &Config, new_path: NewPath, sender: Sender<Command>) -> Result<Engine, Error> {
     rewindeck_win::start()?;
     let clock = Arc::new(SystemClock::start());
-    // ponytail: só o monitor principal. A subida é escolher o monitor nos ajustes, e `assemble::screen` já aceita o nome.
-    let source = assemble::screen(clock.clone(), None, config.capture.clone(), config.resolution, Limits::default())?;
+    let monitor = chosen_monitor(config.monitor.as_ref()).map(|display| display.name);
+    let source = assemble::screen(clock.clone(), monitor.as_deref(), config.capture.clone(), config.resolution, Limits::default())?;
     let settings = Settings { codec: config.codec, size: source.size(), fps: config.fps, bitrate_mbps: config.bitrate_mbps };
     let tell = move |notice: Option<Notice>| {
         if let Some(notice) = notice {

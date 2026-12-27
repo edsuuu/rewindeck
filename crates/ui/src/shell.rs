@@ -6,7 +6,7 @@ use std::{
 };
 
 use egui::{ColorImage, TextureId};
-use rewindeck_core::contract::Tick;
+use rewindeck_core::contract::{MonitorChoice, Tick};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoState {
@@ -68,6 +68,15 @@ pub struct Fps {
     pub source: FpsSource,
 }
 
+/// Um monitor ligado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Monitor {
+    pub choice: MonitorChoice,
+    pub size: (u32, u32),
+    /// É o principal do Windows.
+    pub primary: bool,
+}
+
 /// Erro já escrito para a pessoa ler.
 pub type Outcome = Result<(), String>;
 
@@ -88,6 +97,8 @@ pub trait Shell {
     fn backdrop(&self) -> Option<TextureId>;
     /// Liga o NvFBC no driver. A placa de vídeo reinicia, e o programa fecha e abre de novo. A pessoa já foi avisada.
     fn turn_on_nvfbc(&mut self) -> Outcome;
+    /// Os ligados agora, com o principal na frente.
+    fn monitors(&mut self) -> Vec<Monitor>;
 }
 
 /// O que só a janela do programa pede.

@@ -25,6 +25,7 @@ pub const COPY: &str = "\u{E1CA}";
 pub const LAYOUT: &str = "\u{E464}";
 pub const MIC: &str = "\u{E326}";
 pub const MIC_OFF: &str = "\u{E328}";
+pub const MONITOR: &str = "\u{E32E}";
 pub const PAUSE: &str = "\u{E39E}";
 pub const PLAY: &str = "\u{E3D0}";
 pub const SAVE: &str = "\u{E248}";

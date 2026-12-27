@@ -31,7 +31,7 @@ Cada um pode ser trocado, inclusive por uma tecla sozinha, como End.
 ## Limites conhecidos
 
 - Não há versão pronta para baixar. É preciso compilar.
-- Só o monitor principal é gravado. Se outro passar a ser o principal durante uma gravação, ela termina e outra começa nele.
+- Um monitor é gravado por vez: o principal, ou o que você escolher nas Configurações. Se ele mudar durante uma gravação, ela termina e outra começa no novo.
 - Trocar o driver da NVIDIA pode desligar o NvFBC. O Diagnóstico mostra isso e tem o botão para ligar, que reinicia a placa de vídeo.
 - Vídeo protegido, como streaming com DRM, sai preto. O programa avisa e continua gravando o resto.
 - Em placas NVIDIA, os avisos e o sinal do Rewindeck aparecem no vídeo.

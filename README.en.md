@@ -31,7 +31,7 @@ Each one can be changed, even to a single key such as End.
 ## Known limits
 
 - There is no ready-made download. You have to build it.
-- Only the main monitor is recorded. If another one becomes the main monitor during a recording, that recording ends and a new one starts there.
+- One monitor is recorded at a time: the main one, or the one you pick in Settings. If it changes during a recording, that recording ends and a new one starts on the new monitor.
 - Changing the NVIDIA driver may turn NvFBC off. The Diagnostics page shows this and has a button to turn it on, which restarts the graphics card.
 - Protected video, such as DRM streaming, comes out black. The app warns you and keeps recording the rest.
 - On NVIDIA cards, Rewindeck's own notices and status badge show up in the video.

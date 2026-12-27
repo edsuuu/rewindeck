@@ -704,6 +704,16 @@ fn the_desk_changes_the_settings() {
     key(&mut harness, Key::ArrowRight);
     assert_eq!((config(&harness).quality, config(&harness).bitrate_mbps), (Quality::Custom, 30));
 
+    let mut harness = open(Page::Monitor, idle());
+    click(&mut harness, "Sala: 3840 × 2160");
+    assert_eq!(config(&harness).monitor.as_ref().map(|monitor| monitor.name.as_str()), Some("Sala"));
+    // Desligado, ele continua escolhido e continua na lista.
+    shell(&mut harness).monitors.pop();
+    harness.run_steps(2);
+    control(&harness, "Sala: desligado");
+    click(&mut harness, "Principal do Windows");
+    assert_eq!(config(&harness).monitor, None);
+
     let mut harness = open(Page::Audio, idle());
     assert!(control(&harness, "Volume do microfone").accesskit_node().is_disabled());
     click(&mut harness, "Gravar o microfone");

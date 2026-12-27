@@ -9,20 +9,28 @@ use std::{
         mpsc::{self, Receiver},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use eframe::{
     CreationContext,
     egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2, ViewportId, vec2},
 };
-use rewindeck_core::contract::Config;
-use rewindeck_ui::{Folder, Fps, Library, Outcome, Player, Shell, Video};
+use rewindeck_core::contract::{Config, MonitorChoice};
+use rewindeck_ui::{Folder, Fps, Library, Monitor, Outcome, Player, Shell, Video};
 use winit::window::Window;
 
 use crate::{
     library::{self, Trash},
     places::Places,
 };
+
+/// O desenho pergunta a cada quadro, e o Windows leva até um milésimo de segundo para responder.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+const LIST_EVERY: Duration = Duration::from_secs(1);
+
+/// Canto e tamanho de um monitor, em pixels.
+type Spot = ((i32, i32), Vec2);
 
 enum Listing {
     Loading,
@@ -50,6 +58,10 @@ pub struct AppShell {
     /// Dona das janelas do sistema. Sem ela, elas abririam atrás da sobreposição, que fica sempre por cima.
     window: Option<Arc<Window>>,
     backdrop: Option<(Arc<ColorImage>, TextureHandle)>,
+    /// Onde estava o monitor da sobreposição, quando, e com que escolha.
+    looked: Option<(Instant, Option<MonitorChoice>, Spot)>,
+    /// Os monitores ligados, e quando foram listados.
+    listed: Option<(Instant, Vec<Monitor>)>,
 }
 
 impl AppShell {
@@ -75,13 +87,39 @@ impl AppShell {
             context: creation.egui_ctx.clone(),
             window: creation.winit_window().cloned(),
             backdrop: None,
+            looked: None,
+            listed: None,
         }
     }
 
-    /// Em pixels, do monitor principal, que é o gravado.
-    pub fn monitor_size(&self) -> Option<Vec2> {
-        let size = self.window.as_ref()?.primary_monitor()?.size();
-        Some(vec2(size.width as f32, size.height as f32))
+    /// Canto e tamanho, em pixels, do monitor da sobreposição: o escolhido, ou o principal.
+    pub fn monitor(&mut self) -> Option<Spot> {
+        let choice = self.config.monitor.as_ref();
+        if let Some((at, asked, found)) = &self.looked
+            && at.elapsed() < LOOK_EVERY
+            && asked.as_ref() == choice
+        {
+            return Some(*found);
+        }
+        #[cfg(windows)]
+        let found = {
+            let chosen = crate::system::chosen_monitor(choice).map(|display| (display.position, display.size));
+            let (corner, (width, height)) = chosen.or_else(|| Some(((0, 0), rewindeck_win::device::primary()?.1)))?;
+            (corner, vec2(width as f32, height as f32))
+        };
+        #[cfg(not(windows))]
+        let found = {
+            let size = self.window.as_ref()?.primary_monitor()?.size();
+            ((0, 0), vec2(size.width as f32, size.height as f32))
+        };
+        self.looked = Some((Instant::now(), choice.cloned(), found));
+        Some(found)
+    }
+
+    /// Se a janela ficou num monitor que não é o que começa neste canto.
+    pub fn is_away_from(&self, corner: (i32, i32)) -> bool {
+        let current = self.window.as_ref().and_then(|window| window.current_monitor());
+        cfg!(windows) && current.is_some_and(|monitor| (monitor.position().x, monitor.position().y) != corner)
     }
 
     pub fn show_backdrop(&mut self, image: Option<Arc<ColorImage>>) {
@@ -116,6 +154,21 @@ impl AppShell {
         }
         Ok(renamed)
     }
+}
+
+#[cfg(windows)]
+fn connected() -> Vec<Monitor> {
+    let describe = |display: rewindeck_win::display::Display| Monitor {
+        primary: display.is_primary(),
+        size: display.size,
+        choice: MonitorChoice { id: display.id, name: display.label },
+    };
+    rewindeck_win::display::list().into_iter().map(describe).collect()
+}
+
+#[cfg(not(windows))]
+fn connected() -> Vec<Monitor> {
+    Vec::new()
 }
 
 /// Mostra a pasta no Explorador.
@@ -188,6 +241,19 @@ impl Shell for AppShell {
 
     fn turn_on_nvfbc(&mut self) -> Outcome {
         (self.nvfbc)()
+    }
+
+    fn monitors(&mut self) -> Vec<Monitor> {
+        if let Some((at, monitors)) = &self.listed
+            && at.elapsed() < LIST_EVERY
+        {
+            return monitors.clone();
+        }
+        let monitors = connected();
+        self.listed = Some((Instant::now(), monitors.clone()));
+        // A lista está na tela: um monitor que entra ou sai aparece nela.
+        self.context.request_repaint_after_for(LIST_EVERY, self.viewport);
+        monitors
     }
 
     fn backdrop(&self) -> Option<TextureId> {

@@ -58,11 +58,21 @@ pub enum MethodChoice {
     Fixed(Method),
 }
 
+/// Um monitor escolhido. O Windows troca o `DISPLAY1` de aparelho quando um sai e volta, e o caminho do aparelho fica.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MonitorChoice {
+    pub id: String,
+    /// Para a tela dizer qual é, mesmo desligado.
+    pub name: String,
+}
+
 /// O que a pessoa escolheu. É o conteúdo do `config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub capture: CaptureConfig,
+    /// Onde o Rewindeck aparece e o que ele grava. `None`: o principal do Windows. Ele também vale enquanto o escolhido está desligado.
+    pub monitor: Option<MonitorChoice>,
     /// O Replay foi deixado ligado. Ao abrir, o programa o liga de novo.
     pub replay_on: bool,
     pub replay_seconds: u32,
@@ -83,6 +93,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             capture: CaptureConfig::default(),
+            monitor: None,
             replay_on: false,
             replay_seconds: 300,
             quality: Quality::default(),

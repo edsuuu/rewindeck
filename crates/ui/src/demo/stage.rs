@@ -12,7 +12,7 @@ use rewindeck_core::{
     text::Language,
 };
 
-use super::{DemoLibrary, DemoShell, idle, installed, many_videos, on_nvidia, release, running, videos};
+use super::{DemoLibrary, DemoShell, idle, installed, many_videos, monitor, on_nvidia, release, running, videos};
 use crate::{Desk, DriverState, Export, Notices, Page, Screen, Section, Shell, VideoState, badges, draw_badge, scene};
 
 static SCENE: LazyLock<Arc<ColorImage>> = LazyLock::new(|| Arc::new(scene::draw([960, 540], 4.0)));
@@ -116,6 +116,9 @@ pub fn stages() -> Vec<Stage> {
             config.indicators.fps = Some(Corner::TopRight);
         }),
         screen("configuracoes", Page::Settings, idle()),
+        screen("monitor", Page::Monitor, idle()),
+        screen("monitor-desligado", Page::Monitor, idle())
+            .configured(|config| config.monitor = Some(monitor("Projetor", (1920, 1080), false).choice)),
         screen("indicadores", Page::Indicators, idle()),
         fps_from_capture.configured(|config| config.indicators.fps = Some(Corner::TopRight)),
         screen("indicadores-desligado", Page::Indicators, idle()).configured(|config| config.indicators.status = None),
@@ -186,6 +189,7 @@ pub fn stages() -> Vec<Stage> {
         Stage::driver("janela-driver-falhou", DriverState::Failed("Sem resposta da NVIDIA. Confira a internet.".into())),
         Stage::driver("janela-driver-sem-placa", DriverState::Unsupported),
         Stage::driver("janela-driver-ingles", DriverState::Available { installed: installed(), release: release() }).configured(english),
+        Stage::desk("janela-monitor", Section::Settings(Page::Monitor), idle()),
         Stage::desk("janela-captura", Section::Settings(Page::Recording), idle()),
         Stage::desk("janela-captura-bloqueada", Section::Settings(Page::Recording), running(Same)),
         Stage::desk("janela-audio", Section::Settings(Page::Audio), idle()),

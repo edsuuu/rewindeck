@@ -117,11 +117,14 @@ pub struct App {
     placed: [Option<Rect>; 4],
     /// Pedido para mostrar a janela do programa, em alguma seção ou na que estava.
     wanted_desk: Option<Option<Section>>,
-    /// Tamanho do monitor em pixels, e pixels por ponto, com que as janelas foram postas no lugar.
+    /// Canto e tamanho do monitor em pixels, e pixels por ponto, com que as janelas foram postas no lugar.
+    corner: (i32, i32),
     monitor: Vec2,
     scale: f32,
     /// A escala que o Windows dá ao monitor.
     native: f32,
+    /// Quadros que faltam para recortar de novo a sobreposição, que mudou de tamanho aberta.
+    recut: u8,
     counted_at: Instant,
     started: Instant,
     game: Option<TextureHandle>,
@@ -157,7 +160,9 @@ impl App {
             shown: None,
             placed: [None; 4],
             wanted_desk,
+            corner: (0, 0),
             monitor: Vec2::ZERO,
+            recut: 0,
             scale: 0.0,
             native: 0.0,
             counted_at: Instant::now(),
@@ -296,6 +301,14 @@ impl App {
                 ctx.request_repaint_of(ViewportId::ROOT);
             }
         }
+        if self.recut > 0 {
+            self.recut -= 1;
+            #[cfg(windows)]
+            if self.recut == 0 && open {
+                rewindeck_win::window::keep_background_alive(TITLE);
+            }
+            ctx.request_repaint();
+        }
         if self.monitor == Vec2::ZERO {
             return;
         }
@@ -332,8 +345,9 @@ impl App {
             (view.noticing.then(|| view.notices.layout().viewport(screen)), view.toast.is_active())
         };
         // Ela já no lugar fica onde está: a pergunta ao Windows é uma por notícia.
-        let toast =
-            toast.then(|| self.placed[3].filter(|place| *place != Rect::NOTHING).unwrap_or_else(|| toast_place(screen, self.scale)));
+        let toast = toast.then(|| {
+            self.placed[3].filter(|place| *place != Rect::NOTHING).unwrap_or_else(|| toast_place(screen, self.corner, self.scale))
+        });
         let wanted = [badge(Badge::Status), badge(Badge::Fps), notice, toast];
         for (index, place) in wanted.into_iter().enumerate() {
             if place.is_some() {
@@ -344,7 +358,7 @@ impl App {
                     self.view().unseen[index] = if place.is_some() { FRAMES_BEFORE_SHOWING } else { 0 };
                     cloak_small(index, true);
                 }
-                place_small(ctx, index, place);
+                place_small(ctx, index, place, self.corner);
             }
             self.placed[index] = place;
         }
@@ -354,9 +368,10 @@ impl App {
     /// tiraria o jogo do caminho rápido.
     fn cover_monitor(&mut self, ctx: &Context) {
         // No meio de uma troca pode não haver monitor nenhum.
-        let Some(monitor) = self.parts.shell.monitor_size().filter(|monitor| monitor.min_elem() > 1.0) else { return };
+        let Some((corner, monitor)) = self.parts.shell.monitor().filter(|(_, monitor)| monitor.min_elem() > 1.0) else { return };
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
-        if (monitor, native) == (self.monitor, self.native) {
+        // O principal pode passar a ser outro do mesmo tamanho: canto e medida não mudam, e a janela fica no antigo.
+        if (corner, monitor, native) == (self.corner, self.monitor, self.native) && !self.parts.shell.is_away_from(corner) {
             return;
         }
         let window = monitor - vec2(0.0, 1.0);
@@ -366,13 +381,21 @@ impl App {
             ctx.set_zoom_factor(scale / native);
             return ctx.request_repaint();
         }
-        (self.monitor, self.scale, self.native) = (monitor, scale, native);
-        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::OuterPosition(pos2(0.0, 0.0)));
+        if monitor != self.monitor {
+            #[cfg(windows)]
+            rewindeck_win::window::cover((monitor.x as u32, monitor.y as u32));
+            self.recut = 3;
+        }
+        (self.corner, self.monitor, self.scale, self.native) = (corner, monitor, scale, native);
+        // O pedido volta a pixels pela escala em uso, que pode diferir desta em um milésimo: longe do zero, dois pixels.
+        let points = ctx.pixels_per_point();
+        let origin = pos2(corner.0 as f32, corner.1 as f32) / points;
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::OuterPosition(origin));
         ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::InnerSize(window / scale));
         for (index, (_, size)) in SMALL.iter().enumerate() {
             ctx.send_viewport_cmd_to(small_id(index), ViewportCommand::InnerSize(*size));
         }
-        self.parts.desk.fit(ctx, monitor / scale);
+        self.parts.desk.fit(ctx, Rect::from_min_size(origin, monitor / points));
         // Quem está na tela volta para o lugar, que é outro na medida nova.
         self.placed = self.placed.map(|place| place.map(|_| Rect::NOTHING));
     }
@@ -498,9 +521,10 @@ impl App {
 }
 
 /// No canto de baixo à direita, acima da barra de tarefas.
-fn toast_place(screen: Rect, scale: f32) -> Rect {
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn toast_place(screen: Rect, monitor: (i32, i32), scale: f32) -> Rect {
     #[cfg(windows)]
-    let area = rewindeck_win::window::work_area().map(|[left, top, right, bottom]| {
+    let area = rewindeck_win::window::work_area(monitor).map(|[left, top, right, bottom]| {
         let corner = |x: i32, y: i32| pos2(x as f32 / scale, y as f32 / scale);
         Rect::from_min_max(corner(left, top), corner(right, bottom))
     });
@@ -513,10 +537,11 @@ fn small_id(index: usize) -> ViewportId {
     ViewportId::from_hash_of(SMALL[index].0)
 }
 
+/// `place` é a partir do canto do monitor, que vem em pixels.
 #[cfg(windows)]
-fn place_small(ctx: &Context, index: usize, place: Option<Rect>) {
+fn place_small(ctx: &Context, index: usize, place: Option<Rect>, monitor: (i32, i32)) {
     let scale = ctx.pixels_per_point();
-    let corner = place.map(|rect| ((rect.min.x * scale).round() as i32, (rect.min.y * scale).round() as i32));
+    let corner = place.map(|rect| (monitor.0 + (rect.min.x * scale).round() as i32, monitor.1 + (rect.min.y * scale).round() as i32));
     rewindeck_win::window::place(SMALL[index].0, corner);
     if corner.is_some() {
         rewindeck_win::window::clear(SMALL[index].0);
@@ -524,7 +549,7 @@ fn place_small(ctx: &Context, index: usize, place: Option<Rect>) {
 }
 
 #[cfg(not(windows))]
-fn place_small(ctx: &Context, index: usize, place: Option<Rect>) {
+fn place_small(ctx: &Context, index: usize, place: Option<Rect>, _: (i32, i32)) {
     if let Some(rect) = place {
         ctx.send_viewport_cmd_to(small_id(index), ViewportCommand::OuterPosition(rect.min));
     }

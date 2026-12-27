@@ -10,10 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Context, IconData, SystemTheme, TextureId, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use eframe::egui::{Context, IconData, Rect, SystemTheme, TextureId, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 use rewindeck_core::{contract::Snapshot, hotkeys::Combo};
 use rewindeck_ui::{
-    Desk, DeskShell, Driver, DriverState, Export, Exporter, Folder, Fps, Journal, Library, Outcome, Page, Player, Section, Shell, Startup,
+    Desk, DeskShell, Driver, DriverState, Export, Exporter, Folder, Fps, Journal, Library, Monitor, Outcome, Page, Player, Section, Shell,
+    Startup,
 };
 
 use crate::{bridge::Command, clips::ClipMaker, icon::AppIcon, journal::LogJournal, shell::AppShell};
@@ -91,12 +92,12 @@ impl DeskWindow {
     }
 
     /// Tamanho e lugar, no meio do monitor, que vem em pontos.
-    pub fn fit(&self, ctx: &Context, monitor: Vec2) {
+    pub fn fit(&self, ctx: &Context, monitor: Rect) {
         let send = |command| ctx.send_viewport_cmd_to(viewport(), command);
         send(ViewportCommand::SetTheme(SystemTheme::Dark));
         send(ViewportCommand::MinInnerSize(Desk::SMALLEST));
         send(ViewportCommand::InnerSize(Desk::COMFORTABLE));
-        send(ViewportCommand::OuterPosition(((monitor - Desk::COMFORTABLE) / 2.0).to_pos2()));
+        send(ViewportCommand::OuterPosition(monitor.center() - Desk::COMFORTABLE / 2.0));
     }
 
     /// Mostra e traz para a frente, nesta seção ou na que estava.
@@ -281,6 +282,10 @@ impl Shell for ProgramShell {
 
     fn turn_on_nvfbc(&mut self) -> Outcome {
         self.base.turn_on_nvfbc()
+    }
+
+    fn monitors(&mut self) -> Vec<Monitor> {
+        self.base.monitors()
     }
 
     fn backdrop(&self) -> Option<TextureId> {

@@ -198,8 +198,8 @@ globais, indicadores e um modo demonstração (`demo.rs`) que roda em qualquer S
 - `bridge.rs` — **o coração:** uma thread dona do motor e dos ajustes. A UI manda
   `Command` (Request/Toggle/Watch/Tell/Quit) por canal; recebe um `Update`
   (snapshot + avisos + backdrop + fps) por `Arc<Mutex>`. O motor só existe
-  enquanto há trabalho (instanciado sob demanda, descartado ocioso). Se o monitor principal
-  passa a ser outro, o motor é refeito nele: o Replay volta sozinho, e a gravação em curso
+  enquanto há trabalho (instanciado sob demanda, descartado ocioso). Se a pessoa escolhe
+  outro monitor, ou o principal muda, o motor é refeito nele: o Replay volta sozinho, e a gravação em curso
   termina e continua em outro arquivo.
 - `system.rs` — monta o motor real no Windows via `rewindeck_win::assemble`.
 - `desk.rs` — a janela do programa, numa *viewport* à parte. O ícone e a bandeja abrem
@@ -234,4 +234,3 @@ Comentários `ponytail:` sinalizam dívidas conhecidas e deliberadas (não bugs)
   placa não entrega no tamanho certo.
 - `engine/disk.rs`, `engine/partial.rs` — detalhes de cópia e rename.
 - `app/bridge.rs` — o corte remonta o motor para reaproveitar a thread de cópia.
-- `app/system.rs` — só o monitor principal é capturado (`screen` já aceita nome).

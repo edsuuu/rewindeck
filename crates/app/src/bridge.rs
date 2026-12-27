@@ -16,8 +16,8 @@ use std::{
 use eframe::egui::ColorImage;
 use rewindeck_core::{
     contract::{
-        AudioConfig, CaptureConfig, CaptureStatus, Config, Corner, Error, Event, Folders, FrameCount, Indicators, Look, Method, Notice,
-        Request, SECOND, Snapshot,
+        AudioConfig, CaptureConfig, CaptureStatus, Config, Corner, Error, Event, Folders, FrameCount, Indicators, Look, Method,
+        MonitorChoice, Notice, Request, SECOND, Snapshot,
     },
     hotkeys::{Action, Hotkeys},
 };
@@ -37,7 +37,7 @@ const THUMBNAIL_LIMIT: Duration = Duration::from_secs(3);
 /// Um minuto de insistência para religar o Replay logo que o Windows abre.
 const RESUME_TRIES: u32 = 30;
 const RESUME_EVERY: Duration = Duration::from_secs(2);
-/// De quanto em quanto tempo se confere se o monitor principal ainda é o mesmo.
+/// De quanto em quanto tempo se confere se o monitor gravado ainda é o mesmo.
 const LOOK_EVERY: Duration = Duration::from_millis(700);
 
 pub enum Command {
@@ -52,8 +52,8 @@ pub enum Command {
 }
 
 pub type NewPath = Box<dyn FnMut() -> PathBuf + Send>;
-/// O nome e o tamanho do monitor principal de agora.
-pub type Monitor = Box<dyn Fn() -> Option<(String, (u32, u32))> + Send>;
+/// O nome e o tamanho do monitor a gravar com esta escolha: ele, ou o principal de agora.
+pub type Monitor = Box<dyn Fn(Option<&MonitorChoice>) -> Option<(String, (u32, u32))> + Send>;
 /// O jogo que está na frente agora.
 pub type Game = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// Monta o motor com estes ajustes. O que ele tiver a avisar fora de hora vai pelo canal.
@@ -171,7 +171,7 @@ struct Worker {
     new_engine: NewEngine,
     game: Game,
     monitor: Monitor,
-    /// O monitor principal quando o motor nasceu, e o da última olhada.
+    /// O monitor gravado quando o motor nasceu, e o da última olhada.
     filmed: Option<(String, (u32, u32))>,
     seen: Option<(String, (u32, u32))>,
     looked: Instant,
@@ -253,18 +253,19 @@ impl Worker {
         }
     }
 
-    /// O motor é preso a um monitor. Se o principal passou a ser outro, ele é montado de novo, e o que estava ligado continua.
+    /// O motor é preso a um monitor. Se a pessoa escolheu outro, ou o principal mudou, ele é montado de novo, e o que estava ligado
+    /// continua.
     fn follow_monitor(&mut self) {
         if self.engine.is_none() || self.looked.elapsed() < LOOK_EVERY {
             return;
         }
         self.looked = Instant::now();
         // No meio da troca o Windows pode não ter nenhum, ou mostrar um que não fica.
-        let Some(now) = (self.monitor)() else { return };
+        let Some(now) = (self.monitor)(self.config.monitor.as_ref()) else { return };
         let settled = self.seen.as_ref() == Some(&now);
         self.seen = Some(now.clone());
         let Some(before) = self.filmed.clone().filter(|before| settled && *before != now) else { return };
-        tracing::info!("monitor principal: de {before:?} para {now:?}");
+        tracing::info!("monitor gravado: de {before:?} para {now:?}");
         // As janelas também mudam de lugar.
         (self.wake)();
         self.stale = true;
@@ -406,7 +407,7 @@ impl Worker {
         let mut engine = (self.new_engine)(&config, new_path, self.sender.clone())?;
         engine.handle(Request::Mic(config.audio.microphone))?;
         (self.engine, self.stale) = (Some(engine), false);
-        self.filmed = (self.monitor)();
+        self.filmed = (self.monitor)(self.config.monitor.as_ref());
         Ok(())
     }
 
@@ -665,7 +666,7 @@ mod tests {
         nap: Arc<AtomicBool>,
         /// Quantas vezes o motor nasceu.
         engines: Arc<AtomicU32>,
-        /// O nome do monitor principal.
+        /// O nome do monitor principal. O escolhido, na simulação, tem o nome do aparelho.
         monitor: Arc<Mutex<String>>,
         notices: Vec<Notice>,
     }
@@ -694,7 +695,10 @@ mod tests {
                     new_engine(config, new_path, sender)
                 }),
                 game: Arc::new(|| Some("Estrada: Infinita".into())),
-                monitor: Box::new(move || Some((lock(&plugged).clone(), (64, 48)))),
+                monitor: Box::new(move |choice| {
+                    let name = choice.map_or_else(|| lock(&plugged).clone(), |choice| choice.id.clone());
+                    Some((name, (64, 48)))
+                }),
                 wake: Box::new(move || {
                     if sleepy.swap(false, Ordering::SeqCst) {
                         thread::sleep(Duration::from_millis(2_500));
@@ -805,7 +809,7 @@ mod tests {
                 new_engine(config, new_path, sender)
             }),
             game: Arc::new(|| None),
-            monitor: Box::new(|| None),
+            monitor: Box::new(|_| None),
             wake: Box::new(|| ()),
         });
         let (since, mut notices) = (Instant::now(), Vec::new());
@@ -883,6 +887,20 @@ mod tests {
         assert!(first != second && length(&first) >= 1.0 && length(&second) >= 1.0);
         assert_eq!(desk.engines.load(Ordering::SeqCst), 2);
         assert!(desk.saved_config().replay_on);
+    }
+
+    #[test]
+    fn choosing_a_monitor_moves_the_replay_to_it() {
+        let mut desk = Desk::new(|_| ());
+        desk.ask(Request::ReplayOn);
+        desk.wait_for(&Notice::ReplayOn);
+        let choice = MonitorChoice { id: "SALA".into(), name: "Sala".into() };
+        let config = Config { monitor: Some(choice.clone()), ..desk.saved_config() };
+        desk.ask(Request::Apply(Box::new(config)));
+        desk.wait_for(&Notice::ReplayOn);
+        assert_eq!(desk.engines.load(Ordering::SeqCst), 2);
+        let saved = desk.saved_config();
+        assert_eq!((saved.monitor, saved.replay_on), (Some(choice), true));
     }
 
     #[test]

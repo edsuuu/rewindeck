@@ -70,6 +70,9 @@ use crate::{
 const NAME: &str = "Rewindeck";
 /// Quanto o substituto espera o processo que quebrou terminar.
 const REPLACING: Duration = Duration::from_secs(30);
+/// Quanto o Windows leva para arrumar as janelas depois de uma troca de monitor.
+#[cfg(windows)]
+const SETTLING: Duration = Duration::from_millis(500);
 
 #[derive(Parser)]
 #[command(name = "rewindeck", version, about = "Grava a tela e salva o que já aconteceu")]
@@ -291,6 +294,12 @@ fn open_window(
                 // É o que deixa a linha fina no topo e a sombra em volta da janela.
                 window.set_undecorated_shadow(false);
             }
+            #[cfg(windows)]
+            {
+                // Parada e escondida, a janela não desenharia nada, e ficaria no monitor antigo.
+                let context = creation.egui_ctx.clone();
+                rewindeck_win::window::when_monitors_change(move || context.request_repaint_after_for(SETTLING, ViewportId::ROOT));
+            }
             let hole = Arc::new(AtomicBool::new(false));
             let Pieces { new_engine, game, monitor, player, trash, counter, cut, driver, news, startup } =
                 Pieces::new(demo, hole.clone(), &places, &creation.egui_ctx);
@@ -361,7 +370,7 @@ fn open_window(
                 staged,
                 demo,
                 notice_demo,
-                nvidia: !demo && on_nvidia(),
+                nvidia: !demo && on_nvidia(&config),
                 film: film.map(|folder| Film::new(folder, hole)),
                 frames_left: smoke.then_some(SMOKE_FRAMES),
                 failure,
@@ -370,10 +379,14 @@ fn open_window(
     )
 }
 
-/// Se o monitor principal está numa placa NVIDIA, onde o automático começa pelo NvFBC.
-fn on_nvidia() -> bool {
+/// Se o monitor gravado está numa placa NVIDIA, onde o automático começa pelo NvFBC.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn on_nvidia(config: &Config) -> bool {
     #[cfg(windows)]
-    return rewindeck_win::device::find(None).is_ok_and(|(adapter, _)| adapter.nvidia);
+    {
+        let name = system::chosen_monitor(config.monitor.as_ref()).map(|display| display.name);
+        rewindeck_win::device::find(name.as_deref()).is_ok_and(|(adapter, _)| adapter.nvidia)
+    }
     #[cfg(not(windows))]
     false
 }
@@ -411,7 +424,7 @@ impl Pieces {
         Self {
             new_engine: demo::new_engine(demo::SIZE, hole),
             game: Arc::new(|| Some("Estrada Infinita".into())),
-            monitor: Box::new(|| None),
+            monitor: Box::new(|_| None),
             player: Box::new(|| {
                 let mut player = DemoPlayer::default();
                 player.measure = Some(|video: &Path| -> Option<Tick> { rewindeck_engine::mp4::inspect(video).ok()?.length() });
@@ -442,7 +455,7 @@ impl Pieces {
         Self {
             new_engine: Box::new(system::new_engine),
             game: Arc::new(move || watch.name()),
-            monitor: Box::new(rewindeck_win::device::primary),
+            monitor: Box::new(system::filmed_monitor),
             player: Box::new(move || Box::new(system::GalleryPlayer::new(wake.clone()))),
             trash: |path| ::trash::delete(path).map_err(|error| format!("O Windows não mandou o arquivo para a lixeira: {error}")),
             counter: system::counter(),

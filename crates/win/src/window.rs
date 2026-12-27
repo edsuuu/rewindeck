@@ -1,11 +1,19 @@
 //! As janelas deste programa: fora da captura, sem borda, e mostradas sem tirar o foco do jogo.
 
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicI32, Ordering},
+};
+
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::*,
-            Gdi::{BLACKNESS, COMPLEXREGION, CombineRgn, CreateRectRgn, DeleteObject, GetDC, PatBlt, RGN_DIFF, ReleaseDC, SetWindowRgn},
+            Gdi::{
+                BLACKNESS, COMPLEXREGION, CombineRgn, CreateRectRgn, DeleteObject, GetDC, GetMonitorInfoW, MONITOR_DEFAULTTONULL,
+                MONITORINFO, MonitorFromPoint, PatBlt, RGN_DIFF, ReleaseDC, SetWindowRgn,
+            },
         },
         System::Threading::GetCurrentThreadId,
         UI::{
@@ -19,6 +27,16 @@ use windows::{
 /// Pedidos internos do tema do Windows para pintar o título e a moldura. Não estão no SDK.
 const WM_NCUAHDRAWCAPTION: u32 = 0x00AE;
 const WM_NCUAHDRAWFRAME: u32 = 0x00AF;
+
+static MONITORS_CHANGED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Chama isto quando um monitor entra, sai ou muda, ou o principal passa a ser outro. Só vale a primeira vez, e só depois de
+/// `prepare`. Roda na thread das janelas, uma vez por janela: não pode demorar.
+pub fn when_monitors_change(act: impl Fn() + Send + Sync + 'static) {
+    if MONITORS_CHANGED.set(Box::new(act)).is_err() {
+        tracing::debug!("já havia quem ouvisse a troca de monitor");
+    }
+}
 
 /// Apaga a borda, a sombra e o canto redondo que o Windows põe nas janelas com estes títulos.
 /// Verdadeiro quando todas já existem. Chame na thread das janelas.
@@ -50,6 +68,13 @@ unsafe extern "system" fn without_frame(window: HWND, message: u32, wide: WPARAM
     match message {
         WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => LRESULT(0),
         WM_WINDOWPOSCHANGING => cut_size(window, message, wide, long, monitor_size()),
+        WM_DISPLAYCHANGE => {
+            if let Some(act) = MONITORS_CHANGED.get() {
+                act();
+            }
+            // SAFETY: os mesmos valores que o Windows mandou.
+            unsafe { DefSubclassProc(window, message, wide, long) }
+        }
         // -1 é como se pede a troca de foco sem a pintura.
         // SAFETY: são os valores que o Windows mandou para esta janela.
         WM_NCACTIVATE => unsafe { DefSubclassProc(window, message, wide, LPARAM(-1)) },
@@ -95,8 +120,22 @@ fn cut_size(window: HWND, message: u32, wide: WPARAM, long: LPARAM, (width, heig
     }
 }
 
-/// O monitor principal, em pixels.
+/// Tamanho do monitor que a sobreposição cobre. Zero: ninguém disse, e vale o principal.
+static COVERED: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+
+/// Diz que as janelas de `prepare` podem ter até este tamanho. Chame antes de aumentar.
+pub fn cover((width, height): (u32, u32)) {
+    for (covered, side) in COVERED.iter().zip([width, height]) {
+        covered.store(side.min(LARGEST as u32) as i32, Ordering::Relaxed);
+    }
+}
+
+/// O monitor que a sobreposição cobre, em pixels.
 fn monitor_size() -> (i32, i32) {
+    let [width, height] = COVERED.each_ref().map(|side| side.load(Ordering::Relaxed));
+    if width > 0 && height > 0 {
+        return (width, height);
+    }
     // SAFETY: sem ponteiros. Zero quer dizer que o Windows não sabe.
     let side = |metric| match unsafe { GetSystemMetrics(metric) } {
         0 => LARGEST,
@@ -191,13 +230,13 @@ pub fn clear(title: &str) {
     }
 }
 
-/// O monitor principal sem a barra de tarefas, em pixels: esquerda, topo, direita e base.
-pub fn work_area() -> Option<[i32; 4]> {
-    let mut area = RECT::default();
-    // SAFETY: este pedido escreve um `RECT`, e a saída é local.
-    let read = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut area).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
-    read.inspect_err(|error| tracing::warn!("SPI_GETWORKAREA: {error}")).ok()?;
-    Some([area.left, area.top, area.right, area.bottom])
+/// O monitor que começa neste canto sem a barra de tarefas, em pixels a partir do canto: esquerda, topo, direita e base.
+pub fn work_area((x, y): (i32, i32)) -> Option<[i32; 4]> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: a saída é local e tem o tamanho declarado. Sem monitor ali, a segunda chamada recusa.
+    let read = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL), &mut info) };
+    let area = info.rcWork;
+    read.as_bool().then_some([area.left - x, area.top - y, area.right - x, area.bottom - y])
 }
 
 /// Procura só nas janelas desta thread: outro programa pode ter uma com o mesmo título.

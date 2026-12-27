@@ -11,14 +11,14 @@ use std::{
 use egui::{ColorImage, TextureId};
 use rewindeck_core::{
     black::{PROBE_SIZE, Verdict},
-    contract::{CaptureStatus, Method, NvFbcState, Probe, SECOND, Snapshot, Tick},
+    contract::{CaptureStatus, Method, MonitorChoice, NvFbcState, Probe, SECOND, Snapshot, Tick},
 };
 
 use crate::{
     scene,
     shell::{
-        Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Outcome,
-        Playback, Player, Release, STRIP_FRAMES, Severity, Shell, Startup, Video, VideoState,
+        Clip, DeskShell, Driver, DriverState, Entry, Export, Exporter, Folder, Fps, FpsSource, Installed, Journal, Library, Monitor,
+        Outcome, Playback, Player, Release, STRIP_FRAMES, Severity, Shell, Startup, Video, VideoState,
     },
 };
 
@@ -40,6 +40,7 @@ pub struct DemoShell {
     pub backdrop: Option<TextureId>,
     /// O que a pessoa "escolhe" na janela do sistema.
     pub choice: Option<PathBuf>,
+    pub monitors: Vec<Monitor>,
     /// Motivo com que excluir e abrir a pasta falham.
     pub failure: Option<String>,
     /// O que as telas pediram, em ordem.
@@ -58,10 +59,15 @@ impl Default for DemoShell {
             fps: Some(Fps { value: 144, source: FpsSource::Events }),
             backdrop: None,
             choice: Some(PathBuf::from("Jogos/Clipes")),
+            monitors: vec![monitor("Mesa", (2560, 1440), true), monitor("Sala", (3840, 2160), false)],
             failure: None,
             log: Vec::new(),
         }
     }
+}
+
+pub fn monitor(name: &str, size: (u32, u32), primary: bool) -> Monitor {
+    Monitor { choice: MonitorChoice { id: format!("aparelho {name}"), name: name.into() }, size, primary }
 }
 
 impl DemoShell {
@@ -124,6 +130,10 @@ impl Shell for DemoShell {
     fn turn_on_nvfbc(&mut self) -> Outcome {
         self.log.push("nvfbc on".into());
         self.outcome()
+    }
+
+    fn monitors(&mut self) -> Vec<Monitor> {
+        self.monitors.clone()
     }
 }
 

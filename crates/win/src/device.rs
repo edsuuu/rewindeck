@@ -150,7 +150,7 @@ fn monitors(adapter: &IDXGIAdapter1) -> Result<Vec<Monitor>, Error> {
     Ok(monitors)
 }
 
-fn text(wide: &[u16]) -> String {
+pub(crate) fn text(wide: &[u16]) -> String {
     let end = wide.iter().position(|&unit| unit == 0).unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..end])
 }

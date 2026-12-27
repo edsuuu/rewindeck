@@ -20,6 +20,7 @@ use crate::{
     hotkey_entry::{self, HotkeyEntry, describe},
     icons,
     kit::{Kit, Range, State, Weight},
+    monitors,
     nvfbc_entry::NvFbcEntry,
     screen::{LINES, PERCENT, Page, Textures, fps_source, lock_reason, preset, resolution_key, resolution_name, verdict},
     shell::{DeskShell, Folder, Startup},
@@ -84,6 +85,7 @@ impl Settings {
         let config = self.draft.current(snapshot);
         let mut turn = Turn { snapshot, config: config.clone(), requests: Vec::new(), shell };
         match page {
+            Page::Monitor => monitor(kit, area, &mut turn),
             Page::Audio => audio(kit, area, &mut turn),
             Page::Hotkeys => self.hotkeys(kit, area, &mut turn),
             Page::Indicators => self.indicators(kit, area, &mut turn),
@@ -428,6 +430,22 @@ fn lock_card(kit: &mut Kit, sheet: &mut Sheet, turn: &mut Turn, reason: &str) {
         }
         kit.warning(Rect::from_min_max(rect.min, pos2(right - 12.0, rect.bottom())), reason);
         card.space(8.0);
+    });
+}
+
+fn monitor(kit: &mut Kit, area: Rect, turn: &mut Turn) {
+    kit.page = "desk monitor";
+    let note = kit.t("Onde o Rewindeck aparece e o que ele grava.", "Where Rewindeck shows up and what it records.");
+    let connected = turn.shell.monitors();
+    Sheet::draw(kit, area, kit.t("Monitor", "Monitor"), note, Columns::Fit, |kit, sheet| {
+        sheet.card(kit, Place::Wide, "", |kit, card| {
+            monitors::choose(kit, &mut turn.config, &connected, |_, _| {
+                let rect = card.space(44.0);
+                card.space(8.0);
+                rect
+            });
+            monitors::notes(kit).into_iter().for_each(|note| card.note(kit, note));
+        });
     });
 }
 

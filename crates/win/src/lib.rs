@@ -7,6 +7,7 @@ pub mod blink;
 pub mod capture;
 pub mod clock;
 pub mod device;
+pub mod display;
 pub mod elevation;
 pub mod encode;
 pub mod export;

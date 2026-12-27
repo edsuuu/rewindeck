@@ -40,8 +40,8 @@ pub enum Section {
 }
 
 impl Section {
-    const SETTINGS: [Page; 7] =
-        [Page::Recording, Page::Audio, Page::Hotkeys, Page::Indicators, Page::Folders, Page::Preferences, Page::Diagnostics];
+    const SETTINGS: [Page; 8] =
+        [Page::Monitor, Page::Recording, Page::Audio, Page::Hotkeys, Page::Indicators, Page::Folders, Page::Preferences, Page::Diagnostics];
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +157,7 @@ impl Desk {
         kit.text(heading, Align2::LEFT_CENTER, kit.t("Ajustes", "Settings"), regular(12.0), theme::MUTED);
         for (slot, page) in Section::SETTINGS.into_iter().enumerate() {
             let (icon, name) = match page {
+                Page::Monitor => (icons::MONITOR, kit.t("Monitor", "Monitor")),
                 Page::Audio => (icons::WAVE, kit.t("Áudio", "Audio")),
                 Page::Hotkeys => (icons::KEYBOARD, kit.t("Atalhos", "Shortcuts")),
                 Page::Indicators => (icons::LAYOUT, kit.t("Indicadores", "Indicators")),

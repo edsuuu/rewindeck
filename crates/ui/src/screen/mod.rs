@@ -33,6 +33,7 @@ pub enum Page {
     #[default]
     Menu,
     Settings,
+    Monitor,
     Indicators,
     Hotkeys,
     Recording,
@@ -44,9 +45,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Menu,
         Self::Settings,
+        Self::Monitor,
         Self::Indicators,
         Self::Hotkeys,
         Self::Recording,
@@ -61,6 +63,7 @@ impl Page {
         match self {
             Self::Menu => "menu",
             Self::Settings => "settings",
+            Self::Monitor => "monitor",
             Self::Indicators => "indicators",
             Self::Hotkeys => "hotkeys",
             Self::Recording => "recording",
@@ -246,6 +249,7 @@ impl Screen {
         match page {
             Page::Menu => self.menu(&mut kit, &mut turn),
             Page::Settings => self.settings(&mut kit),
+            Page::Monitor => self.monitor_choice(&mut kit, &mut turn),
             Page::Indicators => self.indicators(&mut kit, &mut turn),
             Page::Hotkeys => self.hotkeys(&mut kit, &mut turn),
             Page::Recording => self.recording(&mut kit, &mut turn),

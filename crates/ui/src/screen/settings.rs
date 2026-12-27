@@ -8,6 +8,7 @@ use super::{Page, Screen, Turn};
 use crate::{
     icons,
     kit::{Kit, State, Weight},
+    monitors,
     nvfbc_entry::NvFbcEntry,
     text,
     theme::{self, bold, regular},
@@ -36,6 +37,12 @@ impl Screen {
         let items = [
             (Page::Indicators, icons::LAYOUT, kit.t("Indicadores na tela", "On-screen indicators"), ""),
             (Page::Hotkeys, icons::KEYBOARD, kit.t("Atalhos do teclado", "Keyboard shortcuts"), ""),
+            (
+                Page::Monitor,
+                icons::MONITOR,
+                kit.t("Monitor", "Monitor"),
+                kit.t("Onde o Rewindeck aparece e o que ele grava", "Where Rewindeck shows up and what it records"),
+            ),
             (
                 Page::Recording,
                 icons::VIDEO,
@@ -76,6 +83,21 @@ impl Screen {
         if kit.side_button(0, "back", kit.t("Concluído", "Done"), Weight::Main).clicked() {
             self.back();
         }
+    }
+
+    pub(super) fn monitor_choice(&mut self, kit: &mut Kit, turn: &mut Turn) {
+        panel(kit, icons::MONITOR, kit.t("Configurações", "Settings"), kit.t("Monitor", "Monitor"));
+        let mut below = 248.0;
+        let connected = turn.shell.monitors();
+        monitors::choose(kit, &mut turn.config, &connected, |kit, slot| {
+            let top = 248.0 + 60.0 * slot as f32;
+            below = top + 60.0;
+            kit.rect(660.0, top, 600.0, 52.0)
+        });
+        let [applies, switching] = monitors::notes(kit);
+        paragraph(kit, below + 16.0, 66.0, applies, theme::TEXT);
+        paragraph(kit, below + 96.0, 66.0, switching, theme::MUTED);
+        self.back_button(kit, 0);
     }
 
     pub(super) fn diagnostics(&mut self, kit: &mut Kit, turn: &mut Turn) {
