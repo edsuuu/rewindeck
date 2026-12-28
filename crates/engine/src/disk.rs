@@ -62,6 +62,8 @@ pub(crate) enum Job {
     CloseReplay,
     /// O instante do começo é o do corte.
     SaveReplay(Start),
+    /// Um salvamento não deu certo: o que ele levaria volta a valer.
+    ForgetSaved,
     Copy(Copying),
 }
 
@@ -77,6 +79,8 @@ pub(crate) enum Outcome {
     /// O replay desligou sozinho.
     ReplayEnded,
     ReplaySaved(PathBuf, Tick),
+    /// Sem erro quando o motivo já foi contado, como a falta de espaço.
+    ReplayNotSaved(Option<Error>),
     NoSpace {
         needed: u64,
         free: u64,
@@ -282,8 +286,13 @@ impl Writer<'_> {
             Job::SaveReplay(start) => match self.save(start) {
                 Ok(Some(copying)) => self.copy(copying),
                 Ok(None) => {}
-                Err(error) => self.outcomes.push(Outcome::Refused(context("salvar o replay", error))),
+                Err(error) => self.outcomes.push(Outcome::ReplayNotSaved(Some(context("salvar o replay", error)))),
             },
+            Job::ForgetSaved => {
+                if let Some((_, replay)) = &mut self.replay {
+                    replay.forget_saved();
+                }
+            }
             Job::Copy(copying) => self.copy(copying),
         }
     }
@@ -359,13 +368,16 @@ impl Writer<'_> {
         let folder = start.path.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let free = (self.storage.free)(folder)?;
         if free < needed {
-            self.outcomes.push(Outcome::NoSpace { needed, free });
+            self.outcomes.extend([Outcome::NoSpace { needed, free }, Outcome::ReplayNotSaved(None)]);
             return Ok(None);
         }
         let partial = Partial::create(&start.path, &mut self.storage.open)?;
+        if let Some((_, replay)) = &mut self.replay {
+            replay.mark_saved(cut.start + cut.length);
+        }
         Ok(Some(Box::new(move |pause| match replay::save(&cut, &start, partial, pause) {
             Ok(path) => Outcome::ReplaySaved(path, cut.length),
-            Err(error) => Outcome::Refused(context("salvar o replay", error)),
+            Err(error) => Outcome::ReplayNotSaved(Some(context("salvar o replay", error))),
         })))
     }
 

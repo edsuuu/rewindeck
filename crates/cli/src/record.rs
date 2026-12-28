@@ -155,6 +155,7 @@ pub fn describe(notice: &Notice) -> Option<String> {
     Some(match notice {
         Notice::ReplayOn => "replay ligado".into(),
         Notice::ReplayOff => "replay desligado".into(),
+        Notice::ReplaySaving => "salvando o replay".into(),
         Notice::ReplaySaved { path, length } => {
             format!("replay de {} s salvo em {}", format!("{:.1}", *length as f64 / SECOND as f64).replace('.', ","), path.display())
         }

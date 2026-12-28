@@ -27,7 +27,9 @@ The image comes from demo mode, with a drawn scene in place of a game.
 | Alt+F9 | Start or stop recording |
 | Alt+F12 | Show or hide the FPS counter |
 
-Each one can be changed, even to a single key such as End.
+Each one can be changed, even to a single key such as End. On its own, it also works while Shift or Ctrl is held, so it answers in the middle of a game.
+
+Saving the Replay sets the counter back to zero, and the next video starts where that one ended.
 
 ## Known limits
 

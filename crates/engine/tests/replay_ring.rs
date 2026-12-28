@@ -49,7 +49,6 @@ fn before_that_everything_is_saved() {
     let mut studio = Studio::replaying(15);
     assert_eq!(studio.engine.snapshot().replay, Some(0));
     assert_saved(&mut studio, 7 * SECOND + SECOND / 4, 0);
-    assert!(studio.engine.snapshot().replay >= Some(7 * SECOND + SECOND / 4));
     studio.run_until(30 * SECOND);
     assert_eq!(studio.engine.snapshot().replay, Some(15 * SECOND));
 }
@@ -66,7 +65,8 @@ fn five_minutes_are_saved_the_same_way() {
 fn thirty_minutes_are_saved_the_same_way() {
     let mut studio = Studio::replaying(1_800);
     assert_saved(&mut studio, 1_000 * SECOND, 0);
-    assert_saved(&mut studio, 1_900 * SECOND + SECOND / 2, 100 * SECOND);
+    // O que o primeiro levou não vem de novo.
+    assert_saved(&mut studio, 1_900 * SECOND + SECOND / 2, 1_000 * SECOND);
 }
 
 /// Mede a pasta de temporários a cada segundo. O teto sai do tamanho dos pacotes dos últimos N + 9 s, vídeo e som.
@@ -165,17 +165,85 @@ fn two_saves_ten_seconds_apart_have_no_hole_between_them() {
     studio.ask(Request::SaveReplay);
     studio.step();
     assert_eq!(studio.videos(), ["1.mp4.partial", "2.mp4.partial"]);
-    assert_eq!(studio.notices, [Notice::ReplayOn]);
+    // Quem pediu já sabe, com os dois arquivos ainda parados.
+    assert_eq!(studio.notices, [Notice::ReplayOn, Notice::ReplaySaving, Notice::ReplaySaving]);
     drop(closed);
 
     let (first, second) = (studio.saved(), studio.saved());
-    assert_eq!((first, second), ((studio.video(1), 15 * SECOND), (studio.video(2), 15 * SECOND)));
+    assert_eq!((first, second), ((studio.video(1), 15 * SECOND), (studio.video(2), 10 * SECOND)));
     studio.assert_same_packets(&studio.video(1), 5 * SECOND, 20 * SECOND);
-    studio.assert_same_packets(&studio.video(2), 15 * SECOND, 30 * SECOND);
+    studio.assert_same_packets(&studio.video(2), 20 * SECOND, 30 * SECOND);
     assert_eq!(studio.videos(), ["1.mp4", "2.mp4"]);
     if !support::without_ffprobe() {
-        assert_eq!(support::decoded_numbers(&studio.video(2)), (900..1_800).collect::<Vec<_>>());
+        assert_eq!(support::decoded_numbers(&studio.video(2)), (1_200..1_800).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn a_second_press_right_after_a_save_makes_no_other_file() {
+    let mut studio = Studio::replaying(15);
+    studio.run_until(10 * SECOND);
+    studio.save();
+    studio.ask(Request::SaveReplay);
+    studio.run_until(12 * SECOND);
+    assert_eq!(studio.videos(), ["1.mp4"]);
+}
+
+#[test]
+fn the_counter_starts_again_after_a_save() {
+    let (mut studio, gate) = gated(15);
+    studio.run_until(20 * SECOND);
+    assert_eq!(studio.engine.snapshot().replay, Some(15 * SECOND));
+    let closed = gate.lock().unwrap();
+    studio.ask(Request::SaveReplay);
+    studio.run_until(21 * SECOND);
+    assert!(studio.engine.snapshot().replay <= Some(SECOND), "não espera a cópia: {:?}", studio.engine.snapshot().replay);
+    drop(closed);
+    studio.run_until(40 * SECOND);
+    assert_eq!(studio.engine.snapshot().replay, Some(15 * SECOND));
+}
+
+/// O segundo arquivo não dá para escrever, e o terceiro leva o que ele levaria.
+#[test]
+fn a_save_that_fails_gives_its_minutes_back() {
+    struct Full(File);
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::StorageFull.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+    impl Seek for Full {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+    impl Output for Full {
+        fn sync(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut first = true;
+    let open = move |path: &Path| {
+        let file = File::create_new(path)?;
+        Ok(if std::mem::take(&mut first) { Box::new(Full(file)) as Box<dyn Output> } else { Box::new(file) })
+    };
+    let storage = Storage { open: Box::new(open), ..support::unsynced() };
+    let mut studio = Setup { storage, ..Setup::new(15) }.build();
+    studio.ask(Request::ReplayOn);
+    studio.run_until(10 * SECOND);
+    studio.ask(Request::SaveReplay);
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while studio.try_step().is_ok() {
+        assert!(std::time::Instant::now() < limit, "a falha não chegou");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    studio.step();
+    assert!(studio.engine.snapshot().replay >= Some(10 * SECOND));
+    let (_, length) = studio.save();
+    assert!(length >= 10 * SECOND, "{length}");
 }
 
 #[test]
@@ -237,7 +305,7 @@ fn without_space_nothing_is_turned_on_or_written() {
     studio.free.store(100_000, Ordering::SeqCst);
     studio.ask(Request::SaveReplay);
     studio.step();
-    let [Notice::NoSpace { needed, free: 100_000 }] = studio.notices[..] else { panic!("{:?}", studio.notices) };
+    let [Notice::ReplaySaving, Notice::NoSpace { needed, free: 100_000 }] = studio.notices[..] else { panic!("{:?}", studio.notices) };
     assert_eq!(studio.videos(), [""; 0]);
     // Falta de espaço para um vídeo não desliga o replay, e o aviso não exagera.
     assert!(studio.engine.snapshot().replay >= Some(10 * SECOND));

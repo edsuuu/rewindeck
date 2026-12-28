@@ -288,10 +288,8 @@ impl Screen {
             self.back_button(kit, 0);
             let same = turn.config.hotkeys == hotkeys::defaults();
             kit.locked(same, |kit| {
-                let response = kit.side_button(1, "defaults", kit.t("Redefinir para padrões", "Reset to defaults"), Weight::Common);
-                if response.clicked() {
-                    turn.config.hotkeys = hotkeys::defaults();
-                    self.hotkeys.forget_problem();
+                let response = kit.side_button(1, "defaults", self.hotkeys.reset_name(kit), Weight::Common);
+                if response.clicked() && self.hotkeys.reset(&mut turn.config.hotkeys) {
                     self.focus = Some("back".into());
                 }
                 response.on_disabled_hover_text(kit.t("Já são os padrões", "Already the defaults"));

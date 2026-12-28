@@ -111,10 +111,9 @@ impl Settings {
         let same = turn.config.hotkeys == hotkeys::defaults();
         kit.locked(same || self.hotkeys.is_waiting(), |kit| {
             let rect = Rect::from_min_size(pos2(area.right() - 220.0, area.top()), vec2(220.0, 40.0));
-            let name = kit.t("Redefinir para padrões", "Reset to defaults");
+            let name = self.hotkeys.reset_name(kit);
             if pieces::labelled(kit, rect, "defaults", name, icons::UNDO).clicked() {
-                turn.config.hotkeys = hotkeys::defaults();
-                self.hotkeys.forget_problem();
+                self.hotkeys.reset(&mut turn.config.hotkeys);
             }
         });
         let (problem, message) = self.hotkeys.message(kit);

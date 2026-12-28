@@ -24,6 +24,7 @@ use rewindeck_core::{
 use rewindeck_engine::{replay, session::Engine, sources::Frame};
 
 use crate::{
+    change::{self, Change},
     library::{self, THUMBNAIL},
     places::{GameFolder, Places, writable},
     settings::Settings,
@@ -42,6 +43,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(700);
 
 pub enum Command {
     Request(Request),
+    /// Ajustes mudados numa tela.
+    Change(Box<Change>),
     /// O atalho não sabe o que está ligado. Quem sabe é a ponte.
     Toggle(Action),
     /// A tela quer ver a imagem e a comparação dos métodos, mesmo sem gravar.
@@ -294,6 +297,7 @@ impl Worker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Request(request) => self.request(request),
+            Command::Change(change) => self.apply(change.over(&self.config)),
             Command::Toggle(action) => self.toggle(action),
             Command::Watch(on) => self.watching = on,
             Command::Tell(notice) => self.tell(notice),
@@ -369,6 +373,7 @@ impl Worker {
         config.capture.last_good.clone_from(&self.config.capture.last_good);
         config.replay_on = self.config.replay_on;
         let before = mem::replace(&mut self.config, config.clone());
+        change::log_hotkeys(&before.hotkeys, &config.hotkeys);
         self.save();
         self.stale |= built_from(&before) != built_from(&config);
         self.forward(Request::Apply(Box::new(config)));
@@ -766,6 +771,22 @@ mod tests {
                 writer.push(&packet).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn a_shortcut_survives_a_change_made_on_an_old_picture_and_the_next_opening() {
+        let desk = Desk::new(|_| ());
+        let seen = desk.bridge.take().snapshot.config;
+        let mut wanted = seen.clone();
+        let end = rewindeck_core::hotkeys::Combo { control: false, alt: false, shift: false, key: "End".into() };
+        wanted.hotkeys.insert(Action::SaveReplay, end.clone());
+        for wanted in [wanted, Config { bitrate_mbps: 77, ..seen.clone() }] {
+            desk.bridge.send(Change::command(&seen, Request::Apply(Box::new(wanted))));
+        }
+        let folder = desk.folder.clone();
+        drop(desk);
+        let saved = Desk::open(folder).saved_config();
+        assert_eq!((saved.bitrate_mbps, &saved.hotkeys[&Action::SaveReplay]), (77, &end));
     }
 
     #[test]

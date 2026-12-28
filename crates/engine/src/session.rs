@@ -89,6 +89,8 @@ struct Recording {
 struct Replaying {
     take: Take,
     window: Tick,
+    /// Fim do que já foi salvo: o contador recomeça daí.
+    saved: Tick,
     /// A pessoa já sabe que está ligado. Um reinício não avisa de novo.
     announced: bool,
 }
@@ -226,7 +228,10 @@ impl Engine {
     pub fn snapshot(&self) -> Snapshot {
         let length = |take: &Take| take.start.map_or(0, |start| self.end() - start);
         Snapshot {
-            replay: self.replay.as_ref().map(|replay| length(&replay.take).min(replay.window)),
+            replay: self.replay.as_ref().map(|replay| {
+                let unsaved = self.end().saturating_sub(replay.saved).max(0);
+                length(&replay.take).min(replay.window).min(unsaved)
+            }),
             recording: self.recording.as_ref().map(|recording| length(&recording.take)),
             size: self.source.size(),
             frames: self.frames,
@@ -308,7 +313,7 @@ impl Engine {
             needed: size::replay_space(seconds, self.config.bitrate_mbps),
             codec: self.encoder.codec().codec,
         }));
-        self.replay = Some(Replaying { take, window, announced });
+        self.replay = Some(Replaying { take, window, saved: Tick::MIN, announced });
         Ok(())
     }
 
@@ -321,11 +326,17 @@ impl Engine {
         stopped
     }
 
+    /// Quem apertou a tecla sabe na hora: o disco pode levar meio minuto para copiar tudo.
     fn save_replay(&mut self) -> Result<(), Error> {
+        let end = self.end();
         let Some(replay) = &self.replay else {
             self.notices.push(Notice::ReplayOff);
             return Ok(());
         };
+        // A tecla apertada duas vezes seguidas: o vídeo desse momento já está sendo salvo.
+        if end.saturating_sub(replay.saved) < SECOND {
+            return Ok(());
+        }
         let start = Start {
             path: (self.new_path)(),
             video: self.encoder.codec(),
@@ -334,6 +345,10 @@ impl Engine {
             at: 0,
         };
         self.disk.send(Job::SaveReplay(start));
+        if let Some(replay) = &mut self.replay {
+            replay.saved = end;
+        }
+        self.notices.push(Notice::ReplaySaving);
         Ok(())
     }
 
@@ -557,6 +572,13 @@ impl Engine {
             match outcome {
                 Outcome::Started => self.notices.push(Notice::RecordingStarted),
                 Outcome::Saved(path) => self.notices.push(Notice::RecordingSaved { path }),
+                Outcome::ReplayNotSaved(error) => {
+                    if let Some(replay) = &mut self.replay {
+                        replay.saved = Tick::MIN;
+                    }
+                    self.disk.send(Job::ForgetSaved);
+                    failures.extend(error);
+                }
                 Outcome::ReplaySaved(path, length) => self.notices.push(Notice::ReplaySaved { path, length }),
                 Outcome::NoSpace { needed, free } => self.notices.push(Notice::NoSpace { needed, free }),
                 Outcome::ReplayStarted => {

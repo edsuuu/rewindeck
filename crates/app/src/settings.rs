@@ -17,18 +17,29 @@ impl Settings {
         Self { path: folder.join("config.json") }
     }
 
-    /// Sem arquivo, os padrões. Com um que não abre, os padrões e um aviso, e ele fica guardado ao lado.
+    fn read(path: &Path) -> io::Result<Config> {
+        fs::read(path).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+    }
+
+    /// O que foi guardado antes do último. Perder a última mudança é melhor que perder todas.
+    fn previous(&self) -> Option<Config> {
+        let config = Self::read(&self.path.with_extension("json.bak")).ok()?;
+        tracing::warn!("ajustes recuperados da cópia anterior");
+        Some(within_limits(config))
+    }
+
+    /// Sem arquivo, ou com um que não abre, vale a cópia anterior. Sem ela, os padrões, com aviso se havia um arquivo.
+    /// O que não abre fica guardado ao lado.
     pub fn load(&self) -> (Config, Option<Notice>) {
-        let read = fs::read(&self.path).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
-        match read {
+        match Self::read(&self.path) {
             Ok(config) => (within_limits(config), None),
-            Err(error) if error.kind() == ErrorKind::NotFound => (Config::default(), None),
+            Err(error) if error.kind() == ErrorKind::NotFound => (self.previous().unwrap_or_default(), None),
             Err(error) => {
                 tracing::error!("ler os ajustes: {error}");
                 if let Err(error) = fs::rename(&self.path, self.path.with_extension("invalid.json")) {
                     tracing::error!("guardar os ajustes que não abriram: {error}");
                 }
-                (Config::default(), Some(Notice::SettingsReset))
+                self.previous().map_or_else(|| (Config::default(), Some(Notice::SettingsReset)), |config| (config, None))
             }
         }
     }
@@ -108,6 +119,19 @@ mod tests {
         assert_eq!(settings.load(), (config, None));
         let copy: Config = serde_json::from_slice(&fs::read(settings.path.with_extension("json.bak")).unwrap()).unwrap();
         assert_eq!((copy.replay_seconds, copy.capture.last_good.len()), (600, 0));
+    }
+
+    #[test]
+    fn a_broken_or_missing_file_comes_back_from_the_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = Settings::new(folder.path());
+        let config = Config { bitrate_mbps: 115, ..Default::default() };
+        settings.save(&config).unwrap();
+        settings.save(&config).unwrap();
+        fs::write(&settings.path, "{").unwrap();
+        assert_eq!(settings.load(), (config.clone(), None));
+        assert!(!settings.path.exists());
+        assert_eq!(settings.load(), (config, None));
     }
 
     #[test]

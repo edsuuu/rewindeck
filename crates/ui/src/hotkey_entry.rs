@@ -2,7 +2,7 @@
 
 use egui::{Event, Key, Modifiers, Ui};
 use rewindeck_core::{
-    hotkeys::{Action, Combo, Hotkeys},
+    hotkeys::{self, Action, Combo, Hotkeys},
     text::Language,
 };
 
@@ -21,6 +21,8 @@ pub(crate) struct HotkeyEntry {
     problem: Option<Problem>,
     /// Atalhos que o Windows recusou, com outro programa na frente.
     taken: Vec<Combo>,
+    /// O primeiro clique em redefinir só pergunta: um clique sem querer apagaria todos.
+    resetting: bool,
 }
 
 impl HotkeyEntry {
@@ -33,17 +35,33 @@ impl HotkeyEntry {
     }
 
     pub fn start(&mut self, action: Action) {
-        (self.waiting, self.problem) = (Some(action), None);
+        (self.waiting, self.problem, self.resetting) = (Some(action), None, false);
     }
 
     /// Desiste. Devolve a ação que esperava.
     pub fn cancel(&mut self) -> Option<Action> {
-        self.problem = None;
+        (self.problem, self.resetting) = (None, false);
         self.waiting.take()
     }
 
+    /// A pessoa foi para outra página.
     pub fn forget_problem(&mut self) {
+        (self.problem, self.resetting) = (None, false);
+    }
+
+    pub fn reset_name(&self, kit: &Kit) -> &'static str {
+        if self.resetting { kit.t("Redefinir mesmo?", "Really reset?") } else { kit.t("Redefinir para padrões", "Reset to defaults") }
+    }
+
+    /// O botão de redefinir foi apertado. Só o segundo clique muda, e devolve verdadeiro.
+    pub fn reset(&mut self, hotkeys: &mut Hotkeys) -> bool {
+        self.resetting = !self.resetting;
+        if self.resetting {
+            return false;
+        }
+        *hotkeys = hotkeys::defaults();
         self.problem = None;
+        true
     }
 
     pub fn reject(&mut self, combo: Combo) {

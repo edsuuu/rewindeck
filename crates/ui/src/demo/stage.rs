@@ -238,6 +238,7 @@ pub fn notices() -> Vec<Notice> {
     vec![
         Notice::ReplayOn,
         Notice::ReplayOff,
+        Notice::ReplaySaving,
         Notice::ReplaySaved { path: path(), length: 301 * SECOND },
         Notice::RecordingStarted,
         Notice::RecordingSaved { path: path() },

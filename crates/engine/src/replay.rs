@@ -72,6 +72,14 @@ impl Replay {
     pub fn cut(&self) -> Option<Cut<Arc<SegmentFile>>> {
         self.ring.cut()
     }
+
+    pub fn mark_saved(&mut self, end: Tick) {
+        self.ring.mark_saved(end);
+    }
+
+    pub fn forget_saved(&mut self) {
+        self.ring.forget_saved();
+    }
 }
 
 /// Um trecho no disco. Some quando o anel e os salvamentos o largam.

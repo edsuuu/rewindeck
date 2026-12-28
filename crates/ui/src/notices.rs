@@ -83,6 +83,8 @@ impl NoticeLayout {
 /// Fim da entrada: faixa em 0,25 s, fundo até 0,5 s, texto até 1 s.
 const ENTERED: f64 = 1.0;
 const SHOWN: f64 = 5.0;
+/// Quanto "Salvando" fica, no mínimo, antes de dar lugar a "Replay salvo".
+const SAVING: f64 = 1.5;
 const EXIT: f64 = 0.5;
 const STRIP: f32 = 5.0;
 
@@ -113,8 +115,22 @@ impl Notices {
     }
 
     /// Se houver um aviso aberto, a troca é um giro em vez de saída e nova entrada.
+    ///
+    /// "Salvando" passa na frente: é a resposta à tecla que a pessoa acabou de apertar.
     pub fn push_flip(&mut self, notice: Notice) {
-        self.waiting.push_back(Queued { notice, flip: true });
+        let now = notice == Notice::ReplaySaving;
+        let queued = Queued { notice, flip: true };
+        if now { self.waiting.push_front(queued) } else { self.waiting.push_back(queued) }
+    }
+
+    /// Quanto o aviso da vez fica. O arquivo pronto não espera os cinco segundos do pedido.
+    fn shown(&self) -> f64 {
+        if self.waiting.front().is_some_and(|queued| queued.notice == Notice::ReplaySaving) {
+            return 0.0;
+        }
+        let saving = self.current.as_ref().is_some_and(|(notice, _)| *notice == Notice::ReplaySaving);
+        let saved = self.waiting.front().is_some_and(|queued| matches!(queued.notice, Notice::ReplaySaved { .. }));
+        if saving && saved { SAVING } else { SHOWN }
     }
 
     pub fn layout(&self) -> NoticeLayout {
@@ -134,7 +150,7 @@ impl Notices {
                 self.flip = None;
             }
         }
-        if self.flip.is_none() && !self.exiting && self.current.as_ref().is_some_and(|(_, since)| now - since >= SHOWN) {
+        if self.flip.is_none() && !self.exiting && self.current.as_ref().is_some_and(|(_, since)| now - since >= self.shown()) {
             if self.waiting.front().is_some_and(|queued| queued.flip) {
                 if let Some(queued) = self.waiting.pop_front() {
                     if look.reduce_motion {
@@ -186,7 +202,7 @@ impl Notices {
         if !look.reduce_motion && (self.flip.is_some() || age < ENTERED || age >= SHOWN) {
             ui.ctx().request_repaint();
         } else {
-            ui.ctx().request_repaint_after_secs((SHOWN - (now - since)) as f32);
+            ui.ctx().request_repaint_after_secs((self.shown() - (now - since)).max(0.0) as f32);
         }
         true
     }
@@ -282,6 +298,39 @@ mod tests {
             }
         }
         assert!(!draw_at(&ctx, &mut notices, 15.5, false));
+    }
+
+    #[test]
+    fn saving_shows_at_once_and_gives_way_to_saved() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut notices = Notices::default();
+        let saved = || Notice::ReplaySaved { path: "a.mp4".into(), length: SECOND };
+        notices.push_flip(Notice::ReplaySaving);
+        draw_at(&ctx, &mut notices, 0.0, false);
+        assert_eq!(notices.current, Some((Notice::ReplaySaving, 0.0)));
+        notices.push_flip(saved());
+        draw_at(&ctx, &mut notices, 1.4, false);
+        assert!(notices.flip.is_none(), "dá tempo de ler");
+        draw_at(&ctx, &mut notices, 1.5, false);
+        draw_at(&ctx, &mut notices, 1.8, false);
+        assert_eq!(notices.current.as_ref().map(|(notice, _)| notice), Some(&saved()));
+        assert!(draw_at(&ctx, &mut notices, 6.0, false), "o salvo fica os cinco segundos dele");
+    }
+
+    #[test]
+    fn saving_does_not_wait_for_the_notices_before_it() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut notices = Notices::default();
+        notices.push(Notice::ReplayOn);
+        notices.push_flip(Notice::RecordingStarted);
+        draw_at(&ctx, &mut notices, 0.0, false);
+        notices.push_flip(Notice::ReplaySaving);
+        draw_at(&ctx, &mut notices, 0.1, false);
+        draw_at(&ctx, &mut notices, 0.4, false);
+        assert_eq!(notices.current.as_ref().map(|(notice, _)| notice), Some(&Notice::ReplaySaving));
+        assert_eq!(notices.waiting.len(), 1, "o outro ainda aparece depois");
     }
 
     #[test]
@@ -407,7 +456,7 @@ fn draw(ui: &mut Ui, viewport: Rect, rect: Rect, look: &Look, notice: &Notice, a
     painter.set_opacity(if leaving { 0.0 } else { crate::motion::ease((age - 0.5) / 0.5) });
     let place = Rect::from_center_size(pos2(rect.left() + STRIP + 44.0, rect.center().y), Vec2::splat(48.0));
     match notice {
-        Notice::ReplayOn | Notice::ReplaySaved { .. } => icons::replay(&painter, place.expand(5.0), accent, false),
+        Notice::ReplayOn | Notice::ReplaySaving | Notice::ReplaySaved { .. } => icons::replay(&painter, place.expand(5.0), accent, false),
         Notice::ReplayOff => icons::replay(&painter, place.expand(5.0), theme::MUTED, false),
         Notice::RecordingStarted => icons::record(&painter, place.expand(5.0), accent, true),
         _ => {
@@ -441,6 +490,7 @@ fn describe(language: Language, notice: &Notice) -> (&'static str, String) {
         }
         Notice::ReplayOn => plain(icons::CHECK, "Replay ligado", "Replay on"),
         Notice::ReplayOff => plain(icons::CHECK, "Replay desligado", "Replay off"),
+        Notice::ReplaySaving => plain(icons::SAVE, "Salvando o Replay", "Saving Replay"),
         Notice::ReplaySaved { length, .. } => {
             // O corte cai num quadro-chave e passa um pouco do pedido.
             let length = text::duration(language, (length / SECOND) as u32);

@@ -24,6 +24,7 @@ impl Registry {
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
             let action = known.lock().unwrap_or_else(PoisonError::into_inner).get(&event.id).copied();
             if let Some(action) = action.filter(|_| event.state == HotKeyState::Pressed) {
+                tracing::info!("atalho apertado: {action:?}");
                 press(action);
             }
         }));
@@ -58,8 +59,30 @@ impl Registry {
                 }
             }
         }
+        // Quem joga corre com Shift e agacha com Ctrl. O sistema só entrega a combinação exata, então a tecla sozinha
+        // precisa valer também com eles. Recusada, a principal continua valendo.
+        for (action, held) in wanted.iter().flat_map(|(action, combo)| while_playing(combo).map(move |held| (action, held))) {
+            if wanted.values().any(|combo| *combo == held) {
+                continue;
+            }
+            if let Some(hotkey) = hotkey(&held).ok().filter(|hotkey| self.manager.register(*hotkey).is_ok()) {
+                actions.insert(hotkey.id(), *action);
+                self.registered.push(hotkey);
+            }
+        }
         refused
     }
+}
+
+/// A mesma tecla com o que a mão já segura no jogo. Só a que foi escolhida sozinha: as outras já pedem a combinação.
+fn while_playing(combo: &Combo) -> impl Iterator<Item = Combo> + use<> {
+    let alone = !(combo.control || combo.alt || combo.shift);
+    let combo = combo.clone();
+    [(false, true), (true, false), (true, true)].into_iter().filter(move |_| alone).map(move |(control, shift)| Combo {
+        control,
+        shift,
+        ..combo.clone()
+    })
 }
 
 fn hotkey(combo: &Combo) -> Result<HotKey, String> {
@@ -93,6 +116,14 @@ mod tests {
             hotkeys::defaults().values().map(|combo| hotkey(combo).unwrap()).map(|hotkey| (hotkey.mods, hotkey.key)).collect();
         let alt = Held::ALT;
         assert_eq!(known, [(alt, Code::KeyZ), (alt, Code::F9), (alt, Code::F10), (alt | Held::SHIFT, Code::F10), (alt, Code::F12)]);
+    }
+
+    #[test]
+    fn only_a_key_chosen_alone_also_answers_with_shift_and_control() {
+        let end = Combo { control: false, alt: false, shift: false, key: "End".into() };
+        let held: Vec<_> = while_playing(&end).map(|combo| hotkey(&combo).unwrap().mods).collect();
+        assert_eq!(held, [Held::SHIFT, Held::CONTROL, Held::CONTROL | Held::SHIFT]);
+        assert_eq!(while_playing(&Combo { alt: true, ..end }).count(), 0);
     }
 
     #[test]

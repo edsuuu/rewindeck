@@ -446,7 +446,10 @@ fn hotkeys_are_captured_checked_and_reset() {
     click(&mut harness, row);
     key(&mut harness, Key::Backspace);
     assert!(!config(&harness).hotkeys.contains_key(&Action::SaveReplay));
+    let before = config(&harness).hotkeys.clone();
     click(&mut harness, "Redefinir para padrões");
+    assert_eq!(config(&harness).hotkeys, before, "um clique só pergunta");
+    click(&mut harness, "Redefinir mesmo?");
     assert_eq!(config(&harness).hotkeys, rewindeck_core::hotkeys::defaults());
 }
 
@@ -925,7 +928,10 @@ fn the_desk_changes_a_hotkey() {
     key(&mut harness, Key::Escape);
     assert!(!harness.state().stand.desk.is_capturing_hotkey());
     assert_eq!(focused(&harness).as_deref(), Some("Button Salvar o Replay"));
+    let before = config(&harness).hotkeys.clone();
     click(&mut harness, "Redefinir para padrões");
+    assert_eq!(config(&harness).hotkeys, before, "um clique só pergunta");
+    click(&mut harness, "Redefinir mesmo?");
     assert_eq!(config(&harness).hotkeys, rewindeck_core::hotkeys::defaults());
 }
 

@@ -42,6 +42,8 @@ pub struct Cut<F> {
 #[derive(Debug)]
 pub struct Ring<F> {
     window: Tick,
+    /// Fim do que já foi salvo. O corte seguinte começa daí.
+    saved: Tick,
     opened: u32,
     segments: VecDeque<Segment<F>>,
 }
@@ -49,7 +51,7 @@ pub struct Ring<F> {
 impl<F> Ring<F> {
     /// `window` é quanto do passado precisa dar para salvar.
     pub fn new(window: Tick) -> Self {
-        Self { window, opened: 0, segments: VecDeque::new() }
+        Self { window, saved: Tick::MIN, opened: 0, segments: VecDeque::new() }
     }
 
     /// Anota um pacote no fim do trecho aberto. Quando é hora de outro, `open` recebe o número dele e dá o arquivo.
@@ -73,17 +75,29 @@ impl<F> Ring<F> {
         Ok(())
     }
 
-    /// Do quadro-chave em ou antes de `fim − janela` até o último pacote. `None` enquanto não há quadro-chave.
+    /// O que vem antes de `end` já está num vídeo.
+    pub fn mark_saved(&mut self, end: Tick) {
+        self.saved = end;
+    }
+
+    /// O vídeo não deu certo: tudo que ainda está aqui volta a valer.
+    pub fn forget_saved(&mut self) {
+        self.saved = Tick::MIN;
+    }
+
+    /// Do quadro-chave em ou antes de `fim − janela`, ou do fim do último salvo, até o último pacote.
+    /// `None` enquanto não há quadro-chave.
     pub fn cut(&self) -> Option<Cut<F>>
     where
         F: Clone,
     {
         let last = self.pictures().next()?;
         let end = last.pts + last.duration;
+        let from = self.saved.max(end - self.window);
         let mut found = None;
         for key in self.pictures().filter(|entry| entry.key) {
             found = Some(key.pts);
-            if key.pts <= end - self.window {
+            if key.pts <= from {
                 break;
             }
         }
@@ -200,6 +214,24 @@ mod tests {
         assert_eq!((first.pts, first.offset), (25 * SECOND, 60 * u64::from(FRAME)));
         let kept: Vec<_> = cut.segments.iter().flat_map(|(_, entries)| entries).map(|entry| entry.pts).collect();
         assert_eq!(kept, (1_500..2_430).map(|index| tick_of(index, FPS)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn what_was_saved_does_not_come_again_unless_the_video_failed() {
+        let mut ring = Ring::new(15 * SECOND);
+        fill(&mut ring, 0..20 * u64::from(FPS), |_, _| {});
+        let first = ring.cut().unwrap();
+        assert_eq!((first.start, first.length), (5 * SECOND, 15 * SECOND));
+        ring.mark_saved(first.start + first.length);
+        let mut last = Some(20 * u64::from(FPS) - 1);
+        for index in 20 * u64::from(FPS)..24 * u64::from(FPS) {
+            push(&mut ring, frame(index, crate::pacing::starts_second(last, index, FPS)), ());
+            last = Some(index);
+        }
+        let second = ring.cut().unwrap();
+        assert_eq!((second.start, second.length), (20 * SECOND, 4 * SECOND));
+        ring.forget_saved();
+        assert_eq!(ring.cut().unwrap().length, 15 * SECOND);
     }
 
     #[test]

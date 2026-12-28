@@ -133,7 +133,7 @@ fn the_replay_can_start_and_stop_during_a_recording() {
     let recorded = studio.recorded();
     assert_video(&studio, &saved, 3 * SECOND + SECOND / 2, 9 * SECOND);
     assert_video(&studio, &recorded, 0, end);
-    assert_eq!(studio.notices, [Notice::RecordingStarted, Notice::ReplayOn, Notice::ReplayOff]);
+    assert_eq!(studio.notices, [Notice::RecordingStarted, Notice::ReplayOn, Notice::ReplaySaving, Notice::ReplayOff]);
 }
 
 #[test]
@@ -157,7 +157,9 @@ fn after_a_suspension_both_start_again_and_nothing_saved_before_is_lost() {
     };
 
     let restarted = Notice::Restarted { reason: RestartReason::ClockJumped };
-    assert_eq!(studio.notices, [Notice::ReplayOn, Notice::RecordingStarted, restarted, Notice::RecordingStarted, Notice::ReplayOff]);
+    let started = Notice::RecordingStarted;
+    let (saving, off) = (Notice::ReplaySaving, Notice::ReplayOff);
+    assert_eq!(studio.notices, [Notice::ReplayOn, started.clone(), saving.clone(), restarted, started, saving, off]);
     assert_video(&studio, &before, 5 * SECOND, slept);
     assert_video(&studio, &studio.video(1), 0, slept);
     assert_video(&studio, &second, woke, woke + 5 * SECOND);
@@ -291,7 +293,7 @@ fn nothing_the_screen_does_starts_the_replay_again() {
     assert_eq!(length, 12 * SECOND);
     let failed = Notice::CaptureFailed { reason: "captura: falha simulada".into() };
     let switched = Notice::MethodSwitched { monitor: "DISPLAY1".into(), from: Method::Wgc, to: Method::Dda };
-    assert_eq!(studio.notices, [Notice::ReplayOn, failed, Notice::CaptureRecovered, switched]);
+    assert_eq!(studio.notices, [Notice::ReplayOn, failed, Notice::CaptureRecovered, switched, Notice::ReplaySaving]);
     studio.assert_same_packets(&path, 0, 12 * SECOND);
     if !support::without_ffprobe() {
         assert_eq!(support::probe(&path, "width,height,duration,nb_read_packets"), "64,48,12.000000,720");

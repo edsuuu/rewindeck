@@ -263,6 +263,8 @@ pub enum Notice {
     },
     ReplayOn,
     ReplayOff,
+    /// O pedido chegou, e o arquivo ainda vai ser copiado.
+    ReplaySaving,
     ReplaySaved {
         path: PathBuf,
         length: Tick,
@@ -370,7 +372,7 @@ pub struct FrameCount {
 /// Retrato do motor num instante. É tudo que a interface precisa para se desenhar.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Snapshot {
-    /// Quanto já dá para salvar. `None`: replay desligado.
+    /// Quanto já dá para salvar, a contar do último que foi salvo. `None`: replay desligado.
     pub replay: Option<Tick>,
     /// Há quanto tempo grava. `None`: gravação parada.
     pub recording: Option<Tick>,

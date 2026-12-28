@@ -19,6 +19,7 @@ use rewindeck_ui::{
 
 use crate::{
     bridge::Command,
+    change::Change,
     clips::ClipMaker,
     icon::AppIcon,
     journal::LogJournal,
@@ -243,7 +244,7 @@ impl Room {
             }
             for request in self.desk.draw(ui, snapshot, &mut self.shell) {
                 // A thread do motor vive mais que esta janela.
-                let _ = self.commands.send(Command::Request(request));
+                let _ = self.commands.send(Change::command(&snapshot.config, request));
             }
             if self.shell.updates.take_asked() {
                 self.shell.updates.install(&self.now());

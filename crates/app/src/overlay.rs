@@ -27,6 +27,7 @@ use tray_icon::TrayIcon;
 
 use crate::{
     bridge::{Bridge, Command, Update},
+    change::Change,
     desk::{DeskWindow, FRAMES_BEFORE_SHOWING},
     film::Film,
     hotkeys::Registry,
@@ -650,7 +651,7 @@ impl eframe::App for App {
             self.declare_small_windows(&ctx);
         }
         for request in self.screen.draw(ui, &self.snapshot, &mut self.parts.shell) {
-            self.parts.bridge.send(Command::Request(request));
+            self.parts.bridge.send(Change::command(&self.snapshot.config, request));
         }
         if let Some(demo) = &mut self.notice_demo
             && demo.draw(ui, self.screen.is_open())

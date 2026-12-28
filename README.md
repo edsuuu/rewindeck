@@ -27,7 +27,9 @@ A imagem vem do modo de demonstração, com uma cena desenhada no lugar do jogo.
 | Alt+F9 | Começar ou parar a gravação |
 | Alt+F12 | Mostrar ou esconder o FPS |
 
-Cada um pode ser trocado, inclusive por uma tecla sozinha, como End.
+Cada um pode ser trocado, inclusive por uma tecla sozinha, como End. Sozinha, ela vale também com Shift ou Ctrl segurados, para funcionar no meio do jogo.
+
+Ao salvar o Replay, o contador volta a zero, e o próximo vídeo começa de onde esse terminou.
 
 ## Limites conhecidos
 
